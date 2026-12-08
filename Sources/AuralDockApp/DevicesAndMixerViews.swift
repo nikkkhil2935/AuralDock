@@ -898,6 +898,7 @@ struct MixerTabView: View {
                     NormalizationControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
                     SpatialSimulationControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
                     BassEnhancementControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
+                    StereoBalanceControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
                     PlaybackRecordingControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
                     if row.category != .meeting {
                         HStack {

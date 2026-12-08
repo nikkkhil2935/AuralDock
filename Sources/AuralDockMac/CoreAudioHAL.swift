@@ -516,6 +516,10 @@ final class AudioIO {
                               Float(request.bassEnhancement.bassDB), Float(request.bassEnhancement.subDB)) else {
             throw BackendError.invalidSettings
         }
+        guard request.stereoBalance.isValid,
+              ad_dsp_set_stereo_balance(dsp, Float(request.stereoBalance.left), Float(request.stereoBalance.right)) else {
+            throw BackendError.invalidSettings
+        }
         ad_dsp_set_boosted_gain(dsp, Float(request.gain))
     }
 

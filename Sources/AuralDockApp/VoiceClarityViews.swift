@@ -90,6 +90,7 @@ struct VoiceClaritySettings: View {
                     NormalizationControls(viewModel: viewModel, bundleID: bundle, appName: selected.displayName)
                     SpatialSimulationControls(viewModel: viewModel, bundleID: bundle, appName: selected.displayName)
                     BassEnhancementControls(viewModel: viewModel, bundleID: bundle, appName: selected.displayName)
+                    StereoBalanceControls(viewModel: viewModel, bundleID: bundle, appName: selected.displayName)
                     if !selected.isArmed {
                         Button("Enable mixing for \(selected.displayName)") { viewModel.enableMixing(for: bundle) }
                             .buttonStyle(.borderedProminent)

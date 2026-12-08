@@ -91,6 +91,7 @@ public struct MixerRequest: Equatable, Sendable {
     public var normalization: VolumeNormalization = .off
     public var spatial: SpatialSimulation = .off
     public var bassEnhancement: BassEnhancement = .off
+    public var stereoBalance: StereoBalance = .center
 }
 
 public enum MixerHealth: String, Sendable {
