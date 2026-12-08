@@ -886,6 +886,7 @@ struct MixerTabView: View {
                     }
 
                     VoiceClarityControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
+                    NormalizationControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
                     if row.category != .meeting {
                         HStack {
                             Text("Meeting cap")

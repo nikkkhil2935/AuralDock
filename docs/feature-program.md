@@ -1,0 +1,38 @@
+# Feature program — implementation-only stage
+
+All features are individually scoped and integrated on a cumulative feature-branch chain. No application build, pull request, merge to main, packaging or release during this stage. Source implementation is not a verified feature. Native compilation, tests, real-device checks, security/privacy checks and release gates follow integration. No claims of full isolation or unsupported macOS capability without evidence.
+
+| ID | Feature | State | Acceptance / boundary |
+|---|---|---|---|
+| 01 | Advanced notch media player | Source implemented | Music/Spotify opt-in, playback and fallback; browser universal control remains out of scope |
+| 02 | Live audio visualizer | Partial | Managed playback peaks in notch; richer spectrum and other surfaces pending |
+| 03 | Voice isolation | Partial | Voice Clarity DSP; actual separation model and evaluation pending |
+| 04 | Smart volume normalization | Source implemented | Bounded RMS leveling; verify dynamics and mute |
+| 05 | Automatic audio ducking | Pending | Explicit source/target rules, hysteresis, restore without overwriting user changes |
+| 06 | Context-based audio profiles | Pending | Deterministic rules, priority, conflicts, privacy-safe routes, manual override |
+| 07 | Universal microphone mute | Pending | Hardware-supported endpoints, no false global guarantee |
+| 08 | Audio recording per application | Pending | Explicit consent, recording indicator, local files, secure deletion and format choices |
+| 09 | Microphone noise cancellation | Pending | Local processing and virtual input with latency and privacy gates |
+| 10 | 31-band parametric EQ | Pending | Independent parametric filters, validated ranges and sufficient DSP capacity |
+| 11 | Spatial audio simulation | Pending | Clearly labeled stereo processing, no false Atmos claims |
+| 12 | Bass enhancement | Pending | Smooth bounded low-frequency effect |
+| 13 | Stereo balance control | Partial | Existing hardware balance; managed software balance pending |
+| 14 | Mono audio mode | Pending | Linked mono downmix with headroom |
+| 15 | Estimated hearing protection | Pending | Nonclinical estimate; distinguish digital level from calibrated SPL |
+| 16 | Audio sleep timer | Pending | Cancel, reliable elapsed time and explicit end action |
+| 17 | Audio delay and lip-sync correction | Pending | Bounded preallocated delay and latency reporting |
+| 18 | AirPods battery indicator | Pending | Public supported source or explicitly unavailable; no fake reading |
+| 19 | Automatic meeting detection | Partial | Existing inferred app playback context; rule-based detection and explicit limits pending |
+| 20 | Microphone usage indicator | Partial | Hardware mute and explicit local test only; system-wide detection capability evaluation pending |
+| 21 | Virtual audio devices | Pending | Supported audio driver, signing, install/uninstall and feedback prevention |
+| 22 | Audio Unit plugin support | Pending | Plugin hosting, crash isolation, parameter lifecycle and latency |
+| 23 | Raycast integration | Pending | Explicit user actions, documented local command interface |
+| 24 | Local MCP server for AI control | Pending | Local-only, least privilege, explicit mutating permissions and input validation |
+| 25 | Audio usage statistics | Pending | Local opt-in aggregate counters, reset and no content collection |
+| 26 | Automatic application updates | Pending | Signed releases/feed, verification, rollback and user control |
+| 27 | Preset import and export | Pending | Versioned validated format, size bounds and no secrets |
+| 28 | Audio engine health monitoring | Partial | Existing watchdog/health; telemetry, diagnostics and recovery validation pending |
+| 29 | Audio utility conflict detection | Pending | Public observable conflicts, uncertainty and no unauthorized termination |
+| 30 | Mixed-sample-rate multi-device routing | Pending | Resampling, independent clock drift, channel mapping and disconnect safety |
+
+Companion feature docs: smart-audio-notch.md, voice-clarity.md, volume-normalization.md.

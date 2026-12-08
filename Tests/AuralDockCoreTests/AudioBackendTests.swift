@@ -246,6 +246,24 @@ struct AudioBackendTests {
         #expect(hardware.routes.output == "bt")
     }
 
+    @Test func normalizationReachesArmedMixerAndDoesNotChangeUserGain() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store, mixer: mixer)
+        let bundle = "example.player"
+        let config = VolumeNormalization(enabled: true, targetDBFS: -18)
+        var settings = store.settings
+        settings.profiles[0].appMixes[bundle] = AppMix(gain: 0.3, normalization: config)
+        try backend.updateSettings(settings)
+        backend.refresh()
+        #expect(mixer.requests[bundle] == nil)
+        try backend.enableMixing(for: bundle)
+        backend.refresh()
+        #expect(mixer.requests[bundle]?.normalization == config)
+        #expect(mixer.requests[bundle]?.gain == 0.3)
+    }
+
     @Test func voiceClarityOnlyReachesArmedMixer() throws {
         let hardware = TestHAL()
         let mixer = TestMixer()
