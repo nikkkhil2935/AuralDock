@@ -27,6 +27,11 @@ struct ListeningLimitControls: View {
                         var next = limit; next.peakDBFS = value
                         viewModel.setListeningLimit(next, for: bundleID)
                     }), in: -30 ... -3, step: 1)
+                    .modifier(ScrollAdjustment(enabled: viewModel.mixerAvailable) { delta in
+                        var next = limit
+                        next.peakDBFS = min(-3, max(-30, (limit.peakDBFS + delta).rounded()))
+                        viewModel.setListeningLimit(next, for: bundleID)
+                    })
                     .accessibilityLabel("Digital peak ceiling in dBFS")
                     Text("\(limit.peakDBFS, specifier: "%.0f") dBFS").font(.caption.monospacedDigit())
                 }

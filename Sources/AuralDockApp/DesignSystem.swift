@@ -11,7 +11,7 @@ enum AuralTokens {
     static let spacingM: CGFloat = 12
     static let spacingL: CGFloat = 16
     static let spacingXL: CGFloat = 24
-    static let cardRadius: CGFloat = 14
+    static let cardRadius: CGFloat = 16
     static let innerRadius: CGFloat = 8
     static let controlMinHeight: CGFloat = 28
 

@@ -22,10 +22,15 @@ struct AudioDelayControls: View {
                 HStack {
                     Text("Added delay").font(.caption)
                     Spacer()
-                    Text("\(delay) ms").font(.system(size: 17, weight: .semibold, design: .monospaced))
+                    Text("\(delay) ms")
+                        .font(.system(size: 17, weight: .semibold))
+                        .monospacedDigit()
                 }
                 Slider(value: Binding(get: { Double(delay) }, set: { update(Int($0.rounded())) }),
                        in: 0...1000, step: 1)
+                    .modifier(ScrollAdjustment(enabled: viewModel.mixerAvailable) { delta in
+                        update(delay + Int((delta * 10).rounded()))
+                    })
                     .accessibilityLabel("Added audio delay for \(appName) in milliseconds")
                 Stepper("Fine adjustment: \(delay) ms", value: Binding(get: { delay }, set: update), in: 0...1000)
                     .font(.caption)

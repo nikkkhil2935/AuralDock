@@ -75,7 +75,8 @@ private struct SleepTimerStatusView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(status.phase == .held ? "Mute hold" : timerText(status.remainingSeconds))
-                    .font(.system(size: 18, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 18, weight: .semibold))
+                    .monospacedDigit()
                 Spacer()
                 Text(status.phase == .held ? "Ended" : status.phase == .fading ? "Fading out" : "Counting down")
                     .font(.caption).foregroundStyle(.secondary)

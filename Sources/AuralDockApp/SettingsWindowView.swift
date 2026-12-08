@@ -15,6 +15,7 @@ struct SettingsWindowView: View {
     @State private var selectedProfileID: String = "work"
     @State private var selectedEQOutputUID: String = ""
     @State private var confirmClearIncidents = false
+    @State private var pendingDeleteProfile: Profile?
 
     var body: some View {
         NavigationSplitView {
@@ -334,8 +335,8 @@ struct SettingsWindowView: View {
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
-                                Button("Delete") {
-                                    viewModel.deleteProfile(id: profile.id)
+                                Button("Delete", role: .destructive) {
+                                    pendingDeleteProfile = profile
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
@@ -343,6 +344,26 @@ struct SettingsWindowView: View {
                         }
                     }
                 }
+            }
+            .confirmationDialog(
+                "Delete profile \"\(pendingDeleteProfile?.name ?? "")\"?",
+                isPresented: Binding(
+                    get: { pendingDeleteProfile != nil },
+                    set: { if !$0 { pendingDeleteProfile = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("Delete Profile", role: .destructive) {
+                    if let profile = pendingDeleteProfile {
+                        viewModel.deleteProfile(id: profile.id)
+                    }
+                    pendingDeleteProfile = nil
+                }
+                Button("Cancel", role: .cancel) {
+                    pendingDeleteProfile = nil
+                }
+            } message: {
+                Text("Saved device preferences and mix levels for this profile will be removed.")
             }
         }
     }

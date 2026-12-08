@@ -152,15 +152,16 @@ struct MainPanelView: View {
                         Text(tab.title)
                             .font(.system(size: 10, weight: selected ? .semibold : .regular))
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .padding(.vertical, 4)
                     .background(
                         selected ? Color.accentColor.opacity(0.16) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: AuralTokens.innerRadius, style: .continuous)
                     )
                     .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(AuralPressableButtonStyle())
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
@@ -179,6 +180,8 @@ struct MainPanelView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11))
+                    .frame(minWidth: 24, minHeight: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss error")
@@ -214,6 +217,8 @@ struct MainPanelView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10))
+                    .frame(minWidth: 24, minHeight: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss notice")
@@ -252,6 +257,9 @@ struct MainPanelView: View {
             .font(.system(size: 11))
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
+            .frame(minHeight: 24)
+            .contentShape(Rectangle())
+            .accessibilityLabel("Quit AuralDock")
         }
     }
 }

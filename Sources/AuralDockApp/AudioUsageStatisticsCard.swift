@@ -39,7 +39,9 @@ struct AudioUsageStatisticsCard: View {
                         Text("Today").tag(1)
                         Text("Last 7 days").tag(7)
                     }.pickerStyle(.segmented)
-                    Text(duration(total)).font(.system(size: 26, weight: .semibold, design: .monospaced))
+                    Text(duration(total))
+                        .font(.system(size: 26, weight: .semibold))
+                        .monospacedDigit()
                     Text("Observed playback time · overlapping apps counted once").font(.caption).foregroundStyle(.secondary)
                     Chart(keys, id: \.self) { key in
                         BarMark(x: .value("Local day", String(key.suffix(5))),

@@ -142,6 +142,7 @@ struct DevicesTabView: View {
                             Text(device.name)
                                 .font(.system(size: 12, weight: isDefault ? .semibold : .regular))
                                 .lineLimit(1)
+                                .help(device.name)
                             if isDefault {
                                 Text("Default")
                                     .font(.system(size: 10, weight: .semibold))
@@ -215,6 +216,7 @@ struct DevicesTabView: View {
                     Text(device.name)
                         .font(.system(size: 12, weight: isDefault ? .semibold : .regular))
                         .lineLimit(1)
+                        .help(device.name)
                     if isDefault {
                         Text("Default")
                             .font(.system(size: 10, weight: .semibold))
@@ -264,9 +266,12 @@ struct DevicesTabView: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 11))
+                            .frame(minWidth: 24, minHeight: 24)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .help("Re-read hardware controls")
+                    .accessibilityLabel("Refresh hardware controls")
                 }
 
                 if let error = viewModel.outputControlsError {
@@ -375,8 +380,13 @@ private struct DeviceInfoButton: View {
         Button {
             readDetails { try viewModel.backend.inspectDevice(device.id, direction: direction) }
             isOpen = true
-        } label: { Image(systemName: "info.circle") }
+        } label: {
+            Image(systemName: "info.circle")
+                .frame(minWidth: 24, minHeight: 24)
+                .contentShape(Rectangle())
+        }
         .buttonStyle(.borderless)
+        .help("Inspect \(device.name) details")
         .accessibilityLabel("Details for \(device.name)")
         .popover(isPresented: $isOpen) {
             VStack(alignment: .leading, spacing: 10) {
@@ -752,6 +762,7 @@ struct MixerTabView: View {
                             Text(row.displayName)
                                 .font(.system(size: 12, weight: .semibold))
                                 .lineLimit(1)
+                                .help(row.displayName)
                             Text(row.category.label)
                                 .font(.system(size: 10))
                                 .foregroundStyle(.secondary)
@@ -779,9 +790,12 @@ struct MixerTabView: View {
                             Image(systemName: row.isPinned ? "pin.fill" : "pin")
                                 .font(.system(size: 11))
                                 .foregroundStyle(row.isPinned ? Color.accentColor : .secondary)
+                                .frame(minWidth: 24, minHeight: 24)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
                         .help(row.isPinned ? "Unpin app" : "Pin app in mixer")
+                        .accessibilityLabel(row.isPinned ? "Unpin \(row.displayName)" : "Pin \(row.displayName)")
 
                         Button {
                             viewModel.toggleIgnoredApp(bundleID)
@@ -789,9 +803,12 @@ struct MixerTabView: View {
                             Image(systemName: row.isIgnored ? "nosign" : "ear")
                                 .font(.system(size: 11))
                                 .foregroundStyle(row.isIgnored ? .orange : .secondary)
+                                .frame(minWidth: 24, minHeight: 24)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
                         .help(row.isIgnored ? "Ignored from tapping (click to allow)" : "Ignore app in mixer")
+                        .accessibilityLabel(row.isIgnored ? "Allow mixing for \(row.displayName)" : "Ignore \(row.displayName) in mixer")
                     }
                 }
 

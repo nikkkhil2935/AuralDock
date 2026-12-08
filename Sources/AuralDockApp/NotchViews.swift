@@ -39,15 +39,39 @@ struct NotchHostView: View {
 
             if isExpanded {
                 VStack(spacing: 0) {
-                    HStack {
+                    HStack(spacing: 6) {
                         Button("Audio") { onSetFullControls(false) }
-                            .buttonStyle(.bordered).tint(panelState.fullControls ? Color.secondary : Color.accentColor)
+                            .buttonStyle(AuralPressableButtonStyle())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                !panelState.fullControls ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06),
+                                in: Capsule()
+                            )
+                            .foregroundStyle(!panelState.fullControls ? Color.accentColor : Color.secondary)
+                            .font(.system(size: 11, weight: !panelState.fullControls ? .semibold : .medium))
+                            .accessibilityAddTraits(!panelState.fullControls ? .isSelected : [])
+
                         Button("Full controls") { onSetFullControls(true) }
-                            .buttonStyle(.bordered).tint(panelState.fullControls ? Color.accentColor : Color.secondary)
+                            .buttonStyle(AuralPressableButtonStyle())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                panelState.fullControls ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06),
+                                in: Capsule()
+                            )
+                            .foregroundStyle(panelState.fullControls ? Color.accentColor : Color.secondary)
+                            .font(.system(size: 11, weight: panelState.fullControls ? .semibold : .medium))
+                            .accessibilityAddTraits(panelState.fullControls ? .isSelected : [])
+
                         Spacer()
-                        Button { onOpenSettings(.notch) } label: { Image(systemName: "gearshape") }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Notch settings")
+                        Button { onOpenSettings(.notch) } label: {
+                            Image(systemName: "gearshape")
+                                .frame(minWidth: AuralTokens.controlMinHeight, minHeight: AuralTokens.controlMinHeight)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Open notch settings")
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
@@ -172,15 +196,21 @@ struct NotchHostView: View {
                     .accessibilityHidden(true)
                 Button {
                     Task { await media.send(.toggle) }
-                } label: { Image(systemName: "pause.fill").font(.system(size: 11, weight: .semibold)) }
-                .buttonStyle(.borderless)
+                } label: {
+                    Image(systemName: "pause.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(minWidth: 24, minHeight: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(AuralPressableButtonStyle())
                 .disabled(media.isBusy)
                 .accessibilityLabel("Pause playback")
             }
 
             if let battery = viewModel.activeAirPodsBattery?.lowestEarbudPercent {
                 Label("\(battery)%", systemImage: "battery.50percent")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
                     .foregroundStyle(battery <= 20 ? Color.orange : Color.secondary)
                     .accessibilityLabel("Lowest reported headphone battery \(battery) percent")
                     .help("Lowest reported headphone battery; not charging case")
@@ -189,7 +219,7 @@ struct NotchHostView: View {
                 Button("Exit Bypass") {
                     viewModel.exitBypass()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
                 .tint(.orange)
                 .controlSize(.mini)
             } else {
@@ -199,10 +229,12 @@ struct NotchHostView: View {
                     Image(systemName: "bolt.slash.fill")
                         .font(.system(size: 11))
                         .foregroundStyle(.red)
+                        .frame(minWidth: 24, minHeight: 24)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(AuralPressableButtonStyle())
                 .help("Emergency Bypass")
-                .accessibilityLabel("Emergency Bypass")
+                .accessibilityLabel("Emergency bypass")
             }
 
             Button {
@@ -211,9 +243,11 @@ struct NotchHostView: View {
                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .frame(minWidth: 24, minHeight: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .padding(.trailing, 8)
+            .padding(.trailing, 4)
             .accessibilityLabel(isExpanded ? "Collapse notch panel" : "Expand notch panel")
         }
         .padding(.horizontal, 6)
@@ -254,7 +288,8 @@ struct TransientHUDView: View {
                 .font(.system(size: 13, weight: .medium))
             if let value = message.valueText {
                 Text(value)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
         }

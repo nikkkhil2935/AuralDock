@@ -402,6 +402,7 @@ struct AudioBackendTests {
         settings.profiles[0].appMixes[bundle] = AppMix(gain: gain)
         try backend.updateSettings(settings)
         try backend.enableMixing(for: bundle)
+        _ = backend.refresh()
         #expect(mixer.requests[bundle]?.gain == gain)
 
         mixer.failApplyFor.insert(bundle)

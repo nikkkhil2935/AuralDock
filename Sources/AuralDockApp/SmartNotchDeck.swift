@@ -18,7 +18,11 @@ struct SmartNotchDeck: View {
             HStack(spacing: 12) {
                 artwork
                     .frame(width: 58, height: 58)
-                    .clipShape(RoundedRectangle(cornerRadius: 11))
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+                    }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(media.track?.title ?? "Audio control")
                         .font(.system(size: 16, weight: .semibold))
@@ -77,8 +81,12 @@ struct SmartNotchDeck: View {
             HStack(spacing: 10) {
                 Button {
                     _ = viewModel.toggleDefaultOutputMute()
-                } label: { Image(systemName: output?.muted == true ? "speaker.slash.fill" : "speaker.fill") }
-                .buttonStyle(.plain)
+                } label: {
+                    Image(systemName: output?.muted == true ? "speaker.slash.fill" : "speaker.fill")
+                        .frame(minWidth: AuralTokens.controlMinHeight, minHeight: AuralTokens.controlMinHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(AuralPressableButtonStyle())
                 .disabled(output?.canSetMute != true || output?.muted == nil)
                 .accessibilityLabel(output?.muted == true ? "Unmute output" : "Mute output")
                 Slider(value: Binding(
@@ -88,9 +96,15 @@ struct SmartNotchDeck: View {
                     }
                 ), in: 0...1)
                 .disabled(output?.canSetVolume != true || output?.volume == nil)
+                .modifier(ScrollAdjustment(enabled: output?.canSetVolume == true && output?.volume != nil) { delta in
+                    if let uid = viewModel.currentOutputEndpoint?.id {
+                        _ = viewModel.adjustOutputVolume(delta, on: uid)
+                    }
+                })
                 .accessibilityLabel("Output volume")
                 Text(output?.volume.flatMap { $0.isFinite ? $0 : nil }.map { "\(Int((min(1, max(0, $0)) * 100).rounded()))%" } ?? "N/A")
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .frame(width: 42, alignment: .trailing)
             }
@@ -105,8 +119,10 @@ struct SmartNotchDeck: View {
                 } label: {
                     Image(systemName: micMuted == true ? "mic.slash.fill" : "mic.fill")
                         .foregroundStyle(micMuted == true ? Color.orange : Color.secondary)
+                        .frame(minWidth: AuralTokens.controlMinHeight, minHeight: AuralTokens.controlMinHeight)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(AuralPressableButtonStyle())
                 .disabled(micMuted == nil || viewModel.currentInputEndpoint.map { viewModel.backend.microphoneControls(on: $0.id).canSetMute } != true)
                 .accessibilityLabel(micMuted == true ? "Unmute selected microphone" : "Mute selected microphone")
                 VStack(alignment: .leading, spacing: 2) {

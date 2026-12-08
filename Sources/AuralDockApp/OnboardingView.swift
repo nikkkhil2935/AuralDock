@@ -64,10 +64,11 @@ struct OnboardingView: View {
                     .font(.system(size: 18, weight: .semibold))
                 Text("Step \(step + 1) of \(totalSteps)")
                     .font(.system(size: 12))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Skip for now") {
+            Button("Skip Setup") {
                 if viewModel.skipOnboarding() { onClose() }
             }
             .buttonStyle(.borderless)
