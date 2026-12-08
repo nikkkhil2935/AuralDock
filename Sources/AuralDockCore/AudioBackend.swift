@@ -741,6 +741,7 @@ public final class AudioBackend {
         let now = try hardware.inventory()
         guard now.routes[direction] == expected else { throw BackendError.staleObservation }
         guard now.endpoint(uid, for: direction) != nil else { throw BackendError.deviceUnavailable }
+        guard !VirtualDevicePolicy.isOwned(uid) else { throw BackendError.unsupported }
         if uid != expected {
             if direction == .output, let mic = hardware.microphoneNoiseStatus,
                mic.capturesAudio, mic.destinationUID == uid {
@@ -823,6 +824,15 @@ public final class AudioBackend {
                 continue
             }
             let destinations = [uid] + extraOutputs
+            let matching = processes.filter { $0.bundleID == bundle }
+            // Owned buses must be explicit destinations. The microphone bus is
+            // reserved for explicit forwarding, never general playback.
+            guard VirtualDevicePolicy.allowsPlayback(destinations: destinations,
+                explicitPrimary: mix.outputUID, defaultOutput: inventory.routes.output,
+                processes: matching) else {
+                mixer.suspend(bundle)
+                continue
+            }
             if let mic = hardware.microphoneNoiseStatus, mic.capturesAudio, destinations.contains(mic.destinationUID) {
                 // Do not share the dedicated microphone bus with managed playback.
                 try? stopMicrophoneNoise()
@@ -834,7 +844,6 @@ public final class AudioBackend {
                 if managedOutputs[bundle] != destinations || timerFactor == 0 { mixer.suspend(bundle) }
                 continue
             }
-            let matching = processes.filter { $0.bundleID == bundle }
             do {
                 if matching.isEmpty {
                     try mixer.release(bundle)

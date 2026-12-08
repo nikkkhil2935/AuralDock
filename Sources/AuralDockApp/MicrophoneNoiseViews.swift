@@ -17,7 +17,7 @@ struct MicrophoneNoiseControls: View {
     }
     private var destinations: [Endpoint] {
         (viewModel.snapshot.inventory?.devices ?? []).filter {
-            $0.transport == .virtual && $0.supports(.input) && $0.supports(.output) &&
+            $0.transport == .virtual && $0.supports(.input) && $0.supports(.output) && $0.id != VirtualDevicePolicy.cableUID &&
             $0.id != viewModel.snapshot.inventory?.routes.output
         }
     }
@@ -48,7 +48,7 @@ struct MicrophoneNoiseControls: View {
                         ForEach(destinations) { device in Text(device.name).tag(device.id) }
                     }.disabled(viewModel.isStartingMicrophoneNoise || cleanup)
                     if destinations.isEmpty {
-                        Text("No compatible virtual loopback detected. Install a trusted loopback driver separately. AuralDock does not install one or modify system defaults.")
+                        Text("No compatible virtual loopback detected. The AuralDock driver requires separate installation and native validation. You can also use a trusted external loopback.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -89,6 +89,7 @@ struct MicrophoneNoiseControls: View {
         }
         .onAppear {
             if source.isEmpty, let first = inputs.first { source = first.id }
+            if destination.isEmpty, destinations.contains(where: { $0.id == VirtualDevicePolicy.microphoneUID }) { destination = VirtualDevicePolicy.microphoneUID }
         }
     }
 

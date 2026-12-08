@@ -168,6 +168,7 @@ struct SettingsWindowView: View {
 
     private var devicesSection: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
+            VirtualDevicesCard(viewModel: viewModel)
             AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingM) {
                     Text("Active Profile Routing Policy (\(viewModel.snapshot.profile.name))")
