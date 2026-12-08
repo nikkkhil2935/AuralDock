@@ -194,6 +194,9 @@ public enum VolumeHUDStyle: String, CaseIterable, Codable, Sendable {
 
 public struct FrontendPreferences: Codable, Equatable, Sendable {
     public var notchEnabled: Bool = true
+    // Optional keys preserve previously stored preference files.
+    public var smartNotchMediaEnabled: Bool?
+    public var smartNotchOnlineArtwork: Bool?
     public var notchHoverToExpand: Bool = false
     public var notchAutoHideWhenIdle: Bool = false
     public var transientHUDEnabled: Bool = true

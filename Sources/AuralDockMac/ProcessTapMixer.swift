@@ -86,6 +86,7 @@ final class ProcessTapMixer: AudioMixer {
     }
 
     func health(_ bundleID: String) -> MixerHealth? { sessions[bundleID]?.health }
+    func playbackPeak(_ bundleID: String) -> Double? { sessions[bundleID]?.playbackPeak }
 
     private func drainRetiring() throws {
         retiring = retiring.filter { session in
@@ -134,6 +135,11 @@ private final class TapSession {
 
     var hasRendered: Bool { (io?.frames ?? 0) > 0 }
     var isFailed: Bool { closing || io?.failed == true }
+
+    var playbackPeak: Double? {
+        guard health == .rendering, let io, !io.failed else { return nil }
+        return Double(io.peak)
+    }
 
     var health: MixerHealth {
         if isFailed { return .failed }

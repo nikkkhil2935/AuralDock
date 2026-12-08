@@ -70,6 +70,13 @@ static uint32_t render_mix(ADIO *io, const AudioBufferList *input, AudioBufferLi
     if (!frames) return 0;
     const AudioBuffer *first = &output->mBuffers[0];
     ad_dsp_render(io->dsp, input->mBuffers[0].mData, first->mData, frames);
+    // Publish a current post-DSP peak, not an all-time maximum. No samples leave the callback.
+    const float *samples = first->mData;
+    float peak = 0;
+    for (size_t i = 0; i < (size_t)frames * 2; ++i) {
+        if (isfinite(samples[i])) peak = fmaxf(peak, fminf(1, fabsf(samples[i])));
+    }
+    atomic_store(&io->peak, peak);
     for (UInt32 index = 1; index < output->mNumberBuffers; ++index) {
         memcpy(output->mBuffers[index].mData, first->mData, first->mDataByteSize);
     }

@@ -80,6 +80,18 @@ public final class AudioBackend {
     }
 
     public var mixerAvailable: Bool { mixer != nil }
+
+    /// Read only existing managed taps; never arm audio capture for the notch.
+    public func managedPlaybackPeak(for bundleID: String) -> Double? {
+        guard mode != .bypassed, !failedApps.contains(bundleID),
+              mixer?.health(bundleID) == .rendering,
+              let peak = mixer?.playbackPeak(bundleID), peak.isFinite else { return nil }
+        return min(1, max(0, peak))
+    }
+
+    public func observedInputMute(on uid: String) -> Bool? {
+        hardware.inputIsMuted(uid)
+    }
     public var profile: Profile { store.settings.activeProfile ?? Profile.templates[0] }
 
     @discardableResult

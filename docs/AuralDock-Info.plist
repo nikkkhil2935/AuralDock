@@ -22,6 +22,8 @@
     <string>14.2</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>With your permission, AuralDock reads the current track and controls playback in Music or Spotify. This is optional.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>AuralDock measures transient input levels only when you run an explicit microphone test. No audio is recorded or saved.</string>
     <key>NSAudioCaptureUsageDescription</key>

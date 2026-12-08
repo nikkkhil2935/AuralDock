@@ -86,4 +86,9 @@ public protocol AudioMixer: AnyObject {
     func release(_ bundleID: String) throws
     func releaseAll() throws
     func health(_ bundleID: String) -> MixerHealth?
+    func playbackPeak(_ bundleID: String) -> Double?
+}
+
+public extension AudioMixer {
+    func playbackPeak(_ bundleID: String) -> Double? { nil }
 }
