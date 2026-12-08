@@ -90,6 +90,20 @@ enum HAL {
         try ids(id, address(kAudioDevicePropertyStreams, scope))
     }
 
+    static func sampleRateRanges(_ id: AudioObjectID) throws -> [AudioValueRange] {
+        var property = address(kAudioDevicePropertyAvailableNominalSampleRates)
+        var size: UInt32 = 0
+        try check(AudioObjectGetPropertyDataSize(id, &property, 0, nil, &size))
+        let stride = UInt32(MemoryLayout<AudioValueRange>.stride)
+        guard size.isMultiple(of: stride), size / stride <= 128 else { throw BackendError.verificationFailed }
+        guard size > 0 else { return [] }
+        var ranges = Array(repeating: AudioValueRange(mMinimum: 0, mMaximum: 0), count: Int(size / stride))
+        try check(ranges.withUnsafeMutableBytes {
+            AudioObjectGetPropertyData(id, &property, 0, nil, &size, $0.baseAddress!)
+        })
+        return Array(ranges.prefix(Int(size / stride)))
+    }
+
     static func floatFormat(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) throws
         -> AudioStreamBasicDescription {
         let format = try read(id, address(selector), initial: AudioStreamBasicDescription())
@@ -186,6 +200,48 @@ final class CoreAudioHAL: AudioHardware {
     private let balance = HAL.address(kAudioHardwareServiceDeviceProperty_VirtualMainBalance,
                                       kAudioObjectPropertyScopeOutput)
     private let mute = HAL.address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput)
+    private let nominalSampleRate = HAL.address(kAudioDevicePropertyNominalSampleRate)
+    private let inputGain = HAL.address(kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeInput)
+
+    func inspectDevice(_ uid: String, direction: Direction) throws -> DeviceInspection {
+        let id = try resolve(uid, for: direction)
+        let current = try? HAL.read(id, nominalSampleRate, initial: Float64(0))
+        let hog = try? HAL.read(id, HAL.address(kAudioDevicePropertyHogMode), initial: Int32(-1))
+        let ranges = (try? HAL.sampleRateRanges(id)) ?? []
+        let commonRates: [Double] = [8_000, 16_000, 24_000, 32_000, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000]
+        let candidates = commonRates + ranges.flatMap { [$0.mMinimum, $0.mMaximum] }
+        let supported = Set(candidates.filter { candidate in
+            candidate.isFinite && candidate > 0 && ranges.contains {
+                $0.mMinimum <= candidate && candidate <= $0.mMaximum
+            }
+        })
+        let locked = (hog ?? -1) > 0 && hog != ProcessInfo.processInfo.processIdentifier
+        let gain = direction == .input ? (try? HAL.read(id, inputGain, initial: Float32(0))).map { Double($0) } : nil
+        return DeviceInspection(sampleRate: current, supportedRates: supported.sorted(),
+                                canSetSampleRate: !locked && HAL.writable(id, nominalSampleRate),
+                                hogPID: locked ? hog : nil, inputGain: gain,
+                                canSetInputGain: direction == .input && !locked && HAL.writable(id, inputGain))
+    }
+
+    func setSampleRate(_ rate: Double, on uid: String, direction: Direction) throws -> DeviceInspection {
+        let inspected = try inspectDevice(uid, direction: direction)
+        guard inspected.canSetSampleRate, inspected.supportedRates.contains(rate) else { throw BackendError.unsupported }
+        try HAL.write(resolve(uid, for: direction), nominalSampleRate, value: rate)
+        let after = try inspectDevice(uid, direction: direction)
+        guard let observed = after.sampleRate, abs(observed - rate) < 0.5 else { throw BackendError.verificationFailed }
+        return after
+    }
+
+    func setInputGain(_ gain: Double, on uid: String) throws -> DeviceInspection {
+        let inspected = try inspectDevice(uid, direction: .input)
+        guard inspected.canSetInputGain else { throw BackendError.unsupported }
+        try HAL.write(resolve(uid, for: .input), inputGain, value: Float32(gain))
+        let after = try inspectDevice(uid, direction: .input)
+        guard let observed = after.inputGain, abs(observed - gain) <= 0.03 else {
+            throw BackendError.verificationFailed
+        }
+        return after
+    }
 
     func outputControls(_ uid: String) throws -> OutputControls {
         let id = try resolve(uid, for: .output)
@@ -308,8 +364,8 @@ final class AudioIO {
     private var started = false
     private var released = false
 
-    init(device: AudioObjectID, rate: Double, mode: UInt32) throws {
-        guard let io = ad_io_create(rate, mode) else { throw BackendError.unsupported }
+    init(device: AudioObjectID, rate: Double, mode: UInt32, outputCount: UInt32 = 1) throws {
+        guard let io = ad_io_create(rate, mode, outputCount) else { throw BackendError.unsupported }
         self.device = device
         self.io = io
     }
@@ -339,10 +395,15 @@ final class AudioIO {
 
     func setParameters(_ request: MixerRequest) throws {
         guard let dsp = ad_io_dsp(io) else { throw BackendError.unsupported }
-        ad_dsp_set_gain(dsp, Float(request.gain))
-        guard request.equalizer.bandGains.withUnsafeBufferPointer({
-            ad_dsp_set_eq(dsp, $0.baseAddress, request.equalizer.bypassed)
+        let filters = request.equalizer.filters.map {
+            ADEQFilter(kind: $0.kind.rawValue, frequency: $0.frequency, gain: $0.gain, quality: $0.quality)
+        }
+        let headroom = -min(60, filters.reduce(0) { $0 + max(0, $1.gain) })
+        guard filters.withUnsafeBufferPointer({
+            ad_dsp_set_filters(dsp, $0.baseAddress, $0.count,
+                               request.equalizer.preamp ?? headroom, request.equalizer.bypassed)
         }) else { throw BackendError.invalidSettings }
+        ad_dsp_set_boosted_gain(dsp, Float(request.gain))
     }
 
     func close() throws {

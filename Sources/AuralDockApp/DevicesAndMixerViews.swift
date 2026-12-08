@@ -1,10 +1,14 @@
 #if os(macOS)
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import AuralDockCore
 import AuralDockPresentation
 
 struct DevicesTabView: View {
     @Bindable var viewModel: AuralDockViewModel
+    private enum DeviceGroup: Hashable { case output, input }
+    @FocusState private var focusedGroup: DeviceGroup?
 
     var body: some View {
         VStack(spacing: AuralTokens.spacingM) {
@@ -30,9 +34,20 @@ struct DevicesTabView: View {
 
             AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
-                    Text("Output Devices")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                    HStack {
+                        Text("Output Devices")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        PairedBluetoothButton()
+                    }
+                    .focusable()
+                    .focused($focusedGroup, equals: .output)
+                    .onKeyPress(.tab, phases: .down) { press in
+                        guard !press.modifiers.contains(.shift) else { return .ignored }
+                        focusedGroup = .input
+                        return .handled
+                    }
 
                     if viewModel.outputDevices.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
@@ -68,6 +83,13 @@ struct DevicesTabView: View {
                     Text("Input Devices")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.secondary)
+                        .focusable()
+                        .focused($focusedGroup, equals: .input)
+                        .onKeyPress(.tab, phases: .down) { press in
+                            guard !press.modifiers.contains(.shift) else { return .ignored }
+                            focusedGroup = .output
+                            return .handled
+                        }
 
                     if viewModel.inputDevices.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
@@ -156,6 +178,7 @@ struct DevicesTabView: View {
             .buttonStyle(.borderless)
             .help("Favorite output")
             .accessibilityLabel(isFavorite ? "Remove \(device.name) from favorites" : "Favorite \(device.name)")
+            DeviceInfoButton(viewModel: viewModel, device: device, direction: .output)
 
             if !isDefault {
                 Button("Use") {
@@ -210,6 +233,7 @@ struct DevicesTabView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.mini)
+            DeviceInfoButton(viewModel: viewModel, device: device, direction: .input)
 
             if !isDefault {
                 Button("Use") {
@@ -226,7 +250,7 @@ struct DevicesTabView: View {
         AuralSurfaceCard {
             VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
                 HStack {
-                    Text("Hardware Controls • \(device.name)")
+                    Text("Output Controls • \(device.name)")
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
                     Spacer()
@@ -245,6 +269,11 @@ struct DevicesTabView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 } else if let controls = viewModel.outputControls {
+                    if controls.usesManagedVolume {
+                        Text("Software volume changes managed apps on this output.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text("Volume")
@@ -259,6 +288,9 @@ struct DevicesTabView: View {
                                     in: 0...1
                                 )
                                 .controlSize(.small)
+                                .modifier(ScrollAdjustment(enabled: true) { delta in
+                                    viewModel.adjustOutputVolume(delta, on: device.id)
+                                })
                                 Text(controls.volume.map { "\(Int(($0 * 100).rounded()))%" } ?? "—")
                                     .font(.system(size: 11))
                                     .monospacedDigit()
@@ -321,20 +353,110 @@ struct DevicesTabView: View {
     }
 }
 
+private struct DeviceInfoButton: View {
+    @Bindable var viewModel: AuralDockViewModel
+    let device: Endpoint
+    let direction: Direction
+    @State private var isOpen = false
+    @State private var details: DeviceInspection?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        Button {
+            readDetails { try viewModel.backend.inspectDevice(device.id, direction: direction) }
+            isOpen = true
+        } label: { Image(systemName: "info.circle") }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Details for \(device.name)")
+        .popover(isPresented: $isOpen) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(device.name).font(.headline)
+                LabeledContent("Transport", value: device.transport.displayName)
+                Button("Copy Device UID") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(device.id, forType: .string)
+                }
+                if let details {
+                    if details.hogPID != nil {
+                        Label("Another app has exclusive control of this device.", systemImage: "lock.fill")
+                    }
+                    if let current = details.sampleRate {
+                        Picker("Sample Rate", selection: Binding(
+                            get: { current },
+                            set: { rate in readDetails {
+                                try viewModel.backend.setSampleRate(rate, on: device.id, direction: direction)
+                            } }
+                        )) {
+                            ForEach(Set(details.supportedRates + [current]).sorted(), id: \.self) { rate in
+                                Text("\(rate.formatted()) Hz").tag(rate)
+                            }
+                        }
+                        .disabled(!details.canSetSampleRate)
+                    }
+                    if direction == .input {
+                        if let inputGain = details.inputGain {
+                            Slider(value: Binding(
+                                get: { inputGain },
+                                set: { gain in readDetails { try viewModel.backend.setInputGain(gain, on: device.id) } }
+                            ), in: 0...1) { Text("Input Gain") }
+                            .disabled(!details.canSetInputGain)
+                        }
+                        Button(viewModel.isRunningMicTest ? "Measuring…" : "Check Input Level") {
+                            Task { await viewModel.runMicTest(on: device.id) }
+                        }
+                        .disabled(viewModel.isRunningMicTest || viewModel.isRunningToneTest)
+                        if let peak = viewModel.micTestPeak {
+                            AuralLevelBar(level: peak, tint: .accentColor)
+                        }
+                    } else if viewModel.mixerAvailable {
+                        Toggle("Use managed software volume", isOn: Binding(
+                            get: { viewModel.snapshot.profile.softwareOutputLevels?[device.id] != nil },
+                            set: { viewModel.setManagedSoftwareVolume($0, for: device.id) }
+                        ))
+                        Text("Applies to managed apps using this as their primary output.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let errorMessage { Text(errorMessage).font(.footnote).foregroundStyle(.red) }
+            }
+            .frame(width: 300)
+            .padding(14)
+        }
+    }
+
+    private func readDetails(_ read: () throws -> DeviceInspection) {
+        do {
+            details = try read()
+            errorMessage = nil
+        } catch {
+            errorMessage = DiagnosticsCopy.message(for: error)
+        }
+    }
+}
+
 struct EqualizerCardView: View {
     @Bindable var viewModel: AuralDockViewModel
     let outputUID: String
     let deviceName: String
+    var bundleID: String? = nil
+    @State private var importing = false
+    @State private var browsingProfiles = false
+    @State private var naming = false
+    @State private var savedName = ""
+    @State private var renamedPreset: UUID?
+    @State private var importError: String?
 
     var body: some View {
-        let eq = viewModel.equalizer(for: outputUID)
+        let eq = viewModel.equalizer(for: outputUID, bundleID: bundleID)
+        let gains = eq.graphicGains
         let activePreset = EQPreset.matchingPreset(for: eq)
 
         AuralSurfaceCard {
             VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
                 HStack {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("5-Band Output EQ")
+                        Text(bundleID == nil ? "10-Band Output EQ" : "10-Band App EQ")
                             .font(.system(size: 12, weight: .semibold))
                         Text(deviceName)
                             .font(.system(size: 10))
@@ -343,11 +465,36 @@ struct EqualizerCardView: View {
                     }
                     Spacer()
                     Menu(activePreset?.name ?? "Custom") {
-                        ForEach(EQPreset.builtIn) { preset in
-                            Button(preset.name) {
-                                viewModel.applyEQPreset(preset, for: outputUID)
+                        ForEach(EQPreset.categories, id: \.self) { category in
+                            Menu(category) {
+                                ForEach(EQPreset.builtIn.filter { $0.category == category }) { preset in
+                                    Button(preset.name) {
+                                        viewModel.setEqualizer(preset.equalizer, for: outputUID, bundleID: bundleID)
+                                    }
+                                }
                             }
                         }
+                        ForEach(viewModel.settings.savedEqualizers ?? []) { preset in
+                            Menu(preset.name) {
+                                Button("Apply") {
+                                    viewModel.setEqualizer(preset.equalizer, for: outputUID, bundleID: bundleID)
+                                }
+                                Button("Rename") {
+                                    renamedPreset = preset.id
+                                    savedName = preset.name
+                                    naming = true
+                                }
+                                Button("Delete", role: .destructive) { viewModel.deleteEqualizer(preset.id) }
+                            }
+                        }
+                        Divider()
+                        Button("Save Current EQ…") {
+                            renamedPreset = nil
+                            savedName = ""
+                            naming = true
+                        }
+                        Button("Import Parametric EQ…") { importing = true }
+                        Button("Search AutoEQ Profiles…") { browsingProfiles = true }
                     }
                     .menuStyle(.borderedButton)
                     .controlSize(.small)
@@ -357,7 +504,7 @@ struct EqualizerCardView: View {
                         set: { nextBypass in
                             var updated = eq
                             updated.bypassed = nextBypass
-                            viewModel.setEqualizer(updated, for: outputUID)
+                            viewModel.setEqualizer(updated, for: outputUID, bundleID: bundleID)
                         }
                     ))
                     .toggleStyle(.switch)
@@ -365,8 +512,8 @@ struct EqualizerCardView: View {
                 }
 
                 VStack(spacing: 6) {
-                    ForEach(0..<5, id: \.self) { index in
-                        let gain = eq.bandGains.indices.contains(index) ? eq.bandGains[index] : 0
+                    ForEach(gains.indices, id: \.self) { index in
+                        let gain = gains[index]
                         HStack(spacing: 8) {
                             Text(EQPreset.bandLabels[index])
                                 .font(.system(size: 11))
@@ -377,20 +524,17 @@ struct EqualizerCardView: View {
                             Slider(
                                 value: Binding(
                                     get: { gain },
-                                    set: { newValue in
-                                        var updated = eq
-                                        if updated.bandGains.count == 5 {
-                                            updated.bandGains[index] = newValue.rounded()
-                                            updated.bypassed = false
-                                            viewModel.setEqualizer(updated, for: outputUID)
-                                        }
-                                    }
+                                    set: { setBand(index, to: $0) }
                                 ),
                                 in: -12...12,
                                 step: 1
                             )
                             .controlSize(.small)
                             .disabled(eq.bypassed)
+                            .modifier(ScrollAdjustment(enabled: !eq.bypassed) { delta in
+                                let current = viewModel.equalizer(for: outputUID, bundleID: bundleID).graphicGains[index]
+                                setBand(index, to: current + delta)
+                            })
                             .accessibilityLabel("\(EQPreset.bandLabels[index]) band gain")
 
                             Text(String(format: "%+.0f dB", gain))
@@ -401,13 +545,58 @@ struct EqualizerCardView: View {
                         }
                     }
                 }
+                if let importError { Text(importError).font(.footnote).foregroundStyle(.red) }
+                if let bundleID {
+                    Toggle("Low-volume loudness compensation", isOn: Binding(
+                        get: { viewModel.snapshot.profile.appMixes[bundleID]?.loudnessCompensation == true },
+                        set: { viewModel.setAppLoudnessCompensation($0, for: bundleID) }
+                    ))
+                    .font(.footnote)
+                    .help("Uses ISO 226:2023 contours and estimates loudness from the volume controls.")
+                }
             }
         }
+        .alert("Name EQ Preset", isPresented: $naming) {
+            TextField("Preset name", text: $savedName)
+            Button("Save") {
+                if let renamedPreset { viewModel.renameEqualizer(renamedPreset, to: savedName) }
+                else { viewModel.saveEqualizer(eq, named: savedName) }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.plainText]) { result in
+            do {
+                importError = nil
+                let url = try result.get()
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                let file = try FileHandle(forReadingFrom: url)
+                defer { try? file.close() }
+                let data = try file.read(upToCount: 65_537) ?? Data()
+                viewModel.importHeadphoneCorrection(data, for: outputUID, bundleID: bundleID)
+                importError = viewModel.lastError
+            } catch { importError = error.localizedDescription }
+        }
+        .sheet(isPresented: $browsingProfiles) {
+            AutoEQBrowser { correction in
+                viewModel.setEqualizer(correction, for: outputUID, bundleID: bundleID)
+            }
+        }
+    }
+
+    private func setBand(_ index: Int, to value: Double) {
+        var updated = viewModel.equalizer(for: outputUID, bundleID: bundleID)
+        updated.bandGains = updated.graphicGains
+        updated.bandGains[index] = min(12, max(-12, value.rounded()))
+        viewModel.setEqualizer(updated, for: outputUID, bundleID: bundleID)
     }
 }
 
 struct MixerTabView: View {
     @Bindable var viewModel: AuralDockViewModel
+    var scrollTo: (String) -> Void = { _ in }
+    @State private var equalizerAppID: String?
+    @FocusState private var focusedRow: String?
 
     var body: some View {
         VStack(spacing: AuralTokens.spacingM) {
@@ -484,9 +673,43 @@ struct MixerTabView: View {
             } else {
                 ForEach(viewModel.mixerRows) { row in
                     mixerAppRow(row)
+                        .id(row.id)
+                        .focusable()
+                        .focused($focusedRow, equals: row.id)
+                        .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, "m", "M", .return, .space],
+                                    phases: [.down, .repeat]) { press in
+                            handleKey(press, row: row)
+                        }
                 }
             }
         }
+    }
+
+    private func handleKey(_ press: KeyPress, row: MixerProcessRow) -> KeyPress.Result {
+        if press.key == .upArrow || press.key == .downArrow {
+            let rows = viewModel.mixerRows
+            guard let index = rows.firstIndex(where: { $0.id == row.id }) else { return .ignored }
+            let next = index + (press.key == .upArrow ? -1 : 1)
+            if rows.indices.contains(next) {
+                focusedRow = rows[next].id
+                scrollTo(rows[next].id)
+            }
+            return .handled
+        }
+        guard let bundleID = row.bundleID, !row.isIgnored else { return .ignored }
+        if press.key == .leftArrow || press.key == .rightArrow {
+            let steps: Double = press.modifiers.contains(.shift) ? 2 : 1
+            viewModel.adjustAppVolume(press.key == .leftArrow ? -steps : steps, for: bundleID)
+        } else if press.phase == .down {
+            if press.characters.lowercased() == "m" {
+                viewModel.setAppMuted(!row.mix.muted, for: bundleID)
+            } else if row.isArmed {
+                viewModel.disableMixing(for: bundleID)
+            } else {
+                viewModel.enableMixing(for: bundleID)
+            }
+        }
+        return .handled
     }
 
     private func mixerAppRow(_ row: MixerProcessRow) -> some View {
@@ -572,6 +795,9 @@ struct MixerTabView: View {
                             in: 0...1
                         )
                         .controlSize(.small)
+                        .modifier(ScrollAdjustment(enabled: !row.isIgnored) { delta in
+                            viewModel.adjustAppVolume(delta, for: bundleID)
+                        })
 
                         Text("\(Int((row.mix.gain * 100).rounded()))%")
                             .font(.system(size: 11))
@@ -580,6 +806,17 @@ struct MixerTabView: View {
                     }
 
                     HStack(spacing: AuralTokens.spacingS) {
+                        Picker("Boost", selection: Binding(
+                            get: { row.mix.boost ?? .normal },
+                            set: { viewModel.setAppBoost($0, for: bundleID) }
+                        )) {
+                            ForEach(GainBoost.allCases, id: \.self) { boost in
+                                Text("\(boost.rawValue)×").tag(boost)
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.mini)
+                        .accessibilityLabel("Gain boost for \(row.displayName)")
                         Menu {
                             Button("Follow System Default") {
                                 viewModel.setAppOutput(nil, for: bundleID)
@@ -589,16 +826,37 @@ struct MixerTabView: View {
                                     viewModel.setAppOutput(device.id, for: bundleID)
                                 }
                             }
+                            Menu("Also Play On") {
+                                ForEach(viewModel.outputDevices) { device in
+                                    let primary = row.mix.outputUID ?? viewModel.snapshot.inventory?.routes.output
+                                    Toggle(device.name, isOn: Binding(
+                                        get: { row.mix.additionalOutputUIDs?.contains(device.id) == true },
+                                        set: { _ in viewModel.toggleAdditionalAppOutput(device.id, for: bundleID) }
+                                    ))
+                                    .disabled(primary == device.id)
+                                }
+                            }
                         } label: {
                             let routeName = row.mix.outputUID.flatMap { uid in
                                 viewModel.outputDevices.first { $0.id == uid }?.name
-                            } ?? "System Default"
+                            } ?? (row.mix.outputUID == nil ? "System Default" : "Output unavailable")
                             Label(routeName, systemImage: "arrow.triangle.branch")
                                 .font(.system(size: 11))
                                 .lineLimit(1)
                         }
                         .menuStyle(.borderedButton)
                         .controlSize(.mini)
+                        Button("EQ") { equalizerAppID = bundleID }
+                            .controlSize(.mini)
+                            .popover(isPresented: Binding(
+                                get: { equalizerAppID == bundleID },
+                                set: { if !$0 { equalizerAppID = nil } }
+                            )) {
+                                EqualizerCardView(viewModel: viewModel, outputUID: row.mix.outputUID ?? "",
+                                                  deviceName: row.displayName, bundleID: bundleID)
+                                    .frame(width: 352)
+                                    .padding(12)
+                            }
 
                         Spacer()
 

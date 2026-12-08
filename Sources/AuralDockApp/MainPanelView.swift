@@ -35,22 +35,24 @@ struct MainPanelView: View {
 
             Divider()
 
-            ScrollView {
-                VStack(spacing: AuralTokens.spacingM) {
-                    switch viewModel.selectedPanelTab {
-                    case .overview:
-                        OverviewTabView(viewModel: viewModel, onOpenSettings: onOpenSettings)
-                    case .devices:
-                        DevicesTabView(viewModel: viewModel)
-                    case .mixer:
-                        MixerTabView(viewModel: viewModel)
-                    case .profiles:
-                        ProfilesTabView(viewModel: viewModel)
-                    case .diagnostics:
-                        DiagnosticsTabView(viewModel: viewModel, onOpenSettings: onOpenSettings)
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(spacing: AuralTokens.spacingM) {
+                        switch viewModel.selectedPanelTab {
+                        case .overview:
+                            OverviewTabView(viewModel: viewModel, onOpenSettings: onOpenSettings)
+                        case .devices:
+                            DevicesTabView(viewModel: viewModel)
+                        case .mixer:
+                            MixerTabView(viewModel: viewModel) { id in reader.scrollTo(id, anchor: .center) }
+                        case .profiles:
+                            ProfilesTabView(viewModel: viewModel)
+                        case .diagnostics:
+                            DiagnosticsTabView(viewModel: viewModel, onOpenSettings: onOpenSettings)
+                        }
                     }
+                    .padding(AuralTokens.spacingL)
                 }
-                .padding(AuralTokens.spacingL)
             }
             .frame(maxHeight: isNotchHosted ? 460 : 520)
 
@@ -60,8 +62,16 @@ struct MainPanelView: View {
                 .padding(.horizontal, AuralTokens.spacingL)
                 .padding(.vertical, AuralTokens.spacingS)
         }
-        .frame(width: isNotchHosted ? AuralTokens.notchExpandedWidth : AuralTokens.popoverWidth)
+        .frame(width: isNotchHosted ? AuralTokens.notchExpandedWidth : popupWidth)
         .onExitCommand(perform: onClose)
+    }
+
+    private var popupWidth: CGFloat {
+        switch viewModel.preferences.popupDensity ?? .comfortable {
+        case .compact: 330
+        case .comfortable: AuralTokens.popoverWidth
+        case .spacious: 428
+        }
     }
 
     private var panelHeader: some View {

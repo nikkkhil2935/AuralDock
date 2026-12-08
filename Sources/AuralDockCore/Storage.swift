@@ -6,6 +6,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var favoriteOutputs: Set<String> = []
     public var pinnedApps: Set<String>?
     public var onboardingCompletedAt: Date?
+    public var savedEqualizers: [SavedEqualizer]?
     public var incidentRetentionDays = 7
 
     public init() {}
@@ -14,7 +15,9 @@ public struct Settings: Codable, Equatable, Sendable {
 
     var isValid: Bool {
         activeProfile != nil && Set(profiles.map(\.id)).count == profiles.count &&
-        profiles.allSatisfy(\.isValid) && (0...90).contains(incidentRetentionDays)
+        profiles.allSatisfy(\.isValid) && (0...90).contains(incidentRetentionDays) &&
+        (savedEqualizers?.count ?? 0) <= 128 &&
+        (savedEqualizers?.allSatisfy { !$0.name.isEmpty && $0.equalizer.isValid } ?? true)
     }
 }
 

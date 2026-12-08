@@ -14,13 +14,15 @@ final class ProcessTapMixer: AudioMixer {
     func apply(_ request: MixerRequest) throws {
         try drainRetiring()
         let processes = request.processes.sorted { $0.id < $1.id }
-        let output = try hal.resolve(request.outputUID, for: .output)
-        let outputFormat = try TapSession.outputFormat(output)
+        let outputUIDs = [request.outputUID] + request.additionalOutputUIDs
+        let outputs = try outputUIDs.map { try hal.resolve($0, for: .output) }
+        let rates = try outputs.map { try TapSession.outputFormat($0).mSampleRate }
+        guard let rate = rates.first, rates.allSatisfy({ $0 == rate }) else { throw BackendError.unsupported }
         let old = sessions[request.bundleID]
         let sourceIDs = processes.map(\.id)
         let identities = processes.map(\.pid)
-        if let old, old.sourceIDs == sourceIDs, old.identities == identities, old.output == output,
-           old.outputUID == request.outputUID, old.rate == outputFormat.mSampleRate,
+        if let old, old.sourceIDs == sourceIDs, old.identities == identities, old.outputs == outputs,
+           old.outputUIDs == outputUIDs, old.rate == rate,
            !old.isFailed {
             try old.update(request)
             return
@@ -42,9 +44,8 @@ final class ProcessTapMixer: AudioMixer {
               }) else { throw BackendError.processUnavailable }
 
         old?.pause()
-        guard old?.isFailed != true else { throw BackendError.verificationFailed }
-        let next = TapSession(output: output, outputUID: request.outputUID, sourceIDs: sourceIDs,
-                              identities: identities, rate: outputFormat.mSampleRate)
+        let next = TapSession(outputs: outputs, outputUIDs: outputUIDs, sourceIDs: sourceIDs,
+                              identities: identities, rate: rate)
         do {
             try next.open(request)
             if let old {
@@ -97,8 +98,8 @@ final class ProcessTapMixer: AudioMixer {
 
 @MainActor
 private final class TapSession {
-    let output: AudioObjectID
-    let outputUID: String
+    let outputs: [AudioObjectID]
+    let outputUIDs: [String]
     let sourceIDs: [AudioObjectID]
     let identities: [Int32]
     let rate: Double
@@ -111,9 +112,9 @@ private final class TapSession {
     private var started = false
     private var closing = false
 
-    init(output: AudioObjectID, outputUID: String, sourceIDs: [AudioObjectID], identities: [Int32], rate: Double) {
-        self.output = output
-        self.outputUID = outputUID
+    init(outputs: [AudioObjectID], outputUIDs: [String], sourceIDs: [AudioObjectID], identities: [Int32], rate: Double) {
+        self.outputs = outputs
+        self.outputUIDs = outputUIDs
         self.sourceIDs = sourceIDs
         self.identities = identities
         self.rate = rate
@@ -141,7 +142,7 @@ private final class TapSession {
     }
 
     func open(_ request: MixerRequest) throws {
-        guard !sourceIDs.isEmpty else { throw BackendError.processUnavailable }
+        guard !sourceIDs.isEmpty, let primaryUID = outputUIDs.first else { throw BackendError.processUnavailable }
         let description = CATapDescription(stereoMixdownOfProcesses: sourceIDs)
         description.name = "AuralDock playback"
         description.isPrivate = true
@@ -156,22 +157,24 @@ private final class TapSession {
             kAudioAggregateDeviceNameKey: "AuralDock private playback",
             kAudioAggregateDeviceUIDKey: "com.auraldock.private.\(UUID().uuidString)",
             kAudioAggregateDeviceIsPrivateKey: true,
-            kAudioAggregateDeviceMainSubDeviceKey: outputUID,
-            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outputUID]],
+            kAudioAggregateDeviceMainSubDeviceKey: primaryUID,
+            kAudioAggregateDeviceSubDeviceListKey: outputUIDs.map { uid in
+                [kAudioSubDeviceUIDKey: uid, kAudioSubDeviceDriftCompensationKey: uid != primaryUID]
+            },
             kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: tapUID, kAudioSubTapDriftCompensationKey: true]],
             kAudioAggregateDeviceTapAutoStartKey: true,
         ]
         try HAL.check(AudioHardwareCreateAggregateDevice(configuration as CFDictionary, &aggregate))
         let inputs = try HAL.streams(aggregate, kAudioObjectPropertyScopeInput)
         let outputs = try HAL.streams(aggregate, kAudioObjectPropertyScopeOutput)
-        guard inputs.count == 1, outputs.count == 1, let input = inputs.first, let output = outputs.first else {
+        guard inputs.count == 1, outputs.count == outputUIDs.count, let input = inputs.first else {
             throw BackendError.unsupported
         }
-        for stream in [input, output] {
+        for stream in [input] + outputs {
             let format = try HAL.floatFormat(stream, kAudioStreamPropertyVirtualFormat)
             guard format.mChannelsPerFrame == 2, format.mSampleRate == rate else { throw BackendError.unsupported }
         }
-        let io = try AudioIO(device: aggregate, rate: rate, mode: 0)
+        let io = try AudioIO(device: aggregate, rate: rate, mode: 0, outputCount: UInt32(outputs.count))
         self.io = io
         try io.install()
         try io.setParameters(request)

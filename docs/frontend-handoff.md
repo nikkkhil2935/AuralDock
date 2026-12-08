@@ -19,7 +19,7 @@ Own a single `MacAudioRuntime` on the main actor. Read `updates()` from a retain
 
 ## Permissions and capability
 
-Set `NSMicrophoneUsageDescription` for explicit microphone tests and `NSAudioCaptureUsageDescription` for the process-tap prototype. For a hardened host that runs mic tests, enable Audio Input access with the appropriate entitlement. The product’s audio path and state are local. Keep the standard runtime initializer for the frontend, so the mixer remains disabled until the hardware gates pass. For UI previews and automated shell tests, inject an `AudioHardware` implementation into `AudioBackend` and exercise the real policy with fixture devices.
+Set `NSMicrophoneUsageDescription` for explicit microphone tests and `NSAudioCaptureUsageDescription` for process taps. The desktop app exposes the mixer and only takes over an app after a user action. Keep the mixer hardware gates before any public release. For UI previews and automated shell tests, inject an `AudioHardware` implementation into `AudioBackend` and exercise the real policy with fixture devices. AutoEQ browsing retrieves a public index and the chosen preset.
 
 The product reference for the mixer is [FineTune](https://github.com/ronitsingh10/FineTune). The approved layout, product boundaries, and permission copy should come from the AuralDock PRD.
 
@@ -29,4 +29,4 @@ Use the existing four-step setup and tour as the normal entry point. Orient the 
 
 Use `availablePanelTabs`, `availableSettingsSections` and `availableShortcutActions` to keep navigation aligned with the backend. Keep permission requests attached to the action that needs them. Audio-changing external links start off and can be enabled in Automation. Show the system-selected route alongside a recovery warning when macOS has rerouted unmanaged audio.
 
-Check the tour and navigation on a no-notch display, in dark mode, with reduced transparency, and with keyboard focus. The mixer and EQ are behind the backend capability gate. The paid license screen should return with signed entitlements and a real purchase flow.
+Check the tour and navigation on a no-notch display, in dark mode, with reduced transparency, and with keyboard focus. Track the remaining [feature baseline](feature-baseline.md). The paid license screen should return with signed entitlements and a real purchase flow.

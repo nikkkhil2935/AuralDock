@@ -88,32 +88,117 @@ public struct AppMix: Codable, Equatable, Sendable {
     public var gain: Double = 1
     public var muted = false
     public var outputUID: String?
+    public var additionalOutputUIDs: [String]?
+    public var boost: GainBoost?
+    public var equalizer: Equalizer?
+    public var loudnessCompensation: Bool?
 
-    public init(gain: Double = 1, muted: Bool = false, outputUID: String? = nil) {
+    public init(gain: Double = 1, muted: Bool = false, outputUID: String? = nil,
+                additionalOutputUIDs: [String]? = nil, boost: GainBoost? = nil, equalizer: Equalizer? = nil,
+                loudnessCompensation: Bool? = nil) {
         self.gain = gain
         self.muted = muted
         self.outputUID = outputUID
+        self.additionalOutputUIDs = additionalOutputUIDs
+        self.boost = boost
+        self.equalizer = equalizer
+        self.loudnessCompensation = loudnessCompensation
     }
 
     public func effectiveGain(ceiling: Double, meetingLevel: Double?) -> Double {
-        muted ? 0 : min(unitGain(gain), unitGain(ceiling), unitGain(meetingLevel ?? 1))
+        guard !muted else { return 0 }
+        let boosted = min(unitGain(gain), unitGain(ceiling)) * Double((boost ?? .normal).rawValue)
+        return meetingLevel.map { min(boosted, unitGain($0)) } ?? boosted
+    }
+}
+
+public enum GainBoost: Int, Codable, CaseIterable, Sendable {
+    case normal = 1, double = 2, triple = 3, quadruple = 4
+}
+
+public struct EQFilter: Codable, Equatable, Sendable {
+    public enum Kind: Int32, Codable, Sendable {
+        case peak, lowShelf, highShelf
+    }
+
+    public let kind: Kind
+    public let frequency: Double
+    public let gain: Double
+    public let quality: Double
+
+    public init(kind: Kind, frequency: Double, gain: Double, quality: Double) {
+        self.kind = kind
+        self.frequency = frequency
+        self.gain = gain
+        self.quality = quality
+    }
+
+    public var isValid: Bool {
+        (10...24_000).contains(frequency) && (-24...24).contains(gain) && (0.1...18).contains(quality)
     }
 }
 
 public struct Equalizer: Codable, Equatable, Sendable {
+    public static let frequencies: [Double] = [31.5, 63, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000]
+    private static let legacyFrequencies: [Double] = [80, 250, 1_000, 4_000, 12_000]
     public var bandGains: [Double]
     public var bypassed: Bool
+    public var correction: [EQFilter]?
+    public var preamp: Double?
 
-    public init(bandGains: [Double] = [0, 0, 0, 0, 0], bypassed: Bool = true) {
+    public init(bandGains: [Double] = Array(repeating: 0, count: 10), bypassed: Bool = true,
+                correction: [EQFilter]? = nil, preamp: Double? = nil) {
         self.bandGains = bandGains
         self.bypassed = bypassed
+        self.correction = correction
+        self.preamp = preamp
     }
 
     public static let bass = Equalizer(bandGains: [3, 2, 0, 0, 0], bypassed: false)
     public static let treble = Equalizer(bandGains: [0, 0, 0, 2, 3], bypassed: false)
 
     public var isValid: Bool {
-        bandGains.count == 5 && bandGains.allSatisfy { $0.isFinite && (-12...12).contains($0) }
+        [5, 10].contains(bandGains.count) && bandGains.allSatisfy { (-12...12).contains($0) } &&
+            (correction?.count ?? 0) <= 16 && (correction?.allSatisfy(\.isValid) ?? true) &&
+            (-40...12).contains(preamp ?? 0)
+    }
+
+    public var filters: [EQFilter] {
+        let centers = bandGains.count == 5 ? Self.legacyFrequencies : Self.frequencies
+        let graphic = zip(centers, bandGains).compactMap { frequency, gain in
+            gain == 0 ? nil : EQFilter(kind: .peak, frequency: frequency, gain: gain,
+                                      quality: bandGains.count == 5 ? 1.1 : 1.4)
+        }
+        return graphic + (correction ?? [])
+    }
+
+    public var graphicGains: [Double] {
+        if bandGains.count == Self.frequencies.count { return bandGains }
+        guard bandGains.count == Self.legacyFrequencies.count else { return Array(repeating: 0, count: 10) }
+        return Self.frequencies.map { frequency in
+            guard let upper = Self.legacyFrequencies.firstIndex(where: { $0 >= frequency }) else {
+                return bandGains[4]
+            }
+            guard upper > 0 else { return bandGains[0] }
+            let lower = upper - 1
+            let position = log(frequency / Self.legacyFrequencies[lower]) /
+                log(Self.legacyFrequencies[upper] / Self.legacyFrequencies[lower])
+            return bandGains[lower] + (bandGains[upper] - bandGains[lower]) * position
+        }
+    }
+
+    func compensatingLoudness(at scalar: Double) -> Equalizer {
+        guard scalar.isFinite, scalar > 0, scalar < 1 else { return self }
+        // Approximate the 40-to-80 phon contour differences at 100 Hz and 10 kHz.
+        // A volume scalar cannot measure the listening SPL, so the estimate is capped.
+        let amount = min(1, (-20 * log10(scalar) / 40 * 20).rounded() / 20)
+        guard amount > 0 else { return self }
+        var result = bypassed ? Equalizer(bypassed: false) : self
+        let bass = EQFilter(kind: .lowShelf, frequency: 150, gain: 11.7 * amount, quality: 0.707)
+        let treble = EQFilter(kind: .highShelf, frequency: 5_000, gain: 2.5 * amount, quality: 0.707)
+        result.correction = (result.correction ?? []) + [bass, treble]
+        if let preamp = result.preamp { result.preamp = max(-60, preamp - bass.gain - treble.gain) }
+        return result
     }
 }
 
@@ -129,6 +214,9 @@ public struct Profile: Identifiable, Codable, Equatable, Sendable {
     public var equalizers: [String: Equalizer] = [:]
     public var meetingLevels: [String: Double] = [:]
     public var managedGainCeiling: Double = 1
+    public var automaticallyPreferOutputs: Bool?
+    public var softwareOutputLevels: [String: Double]?
+    public var softwareMutedOutputs: Set<String>?
 
     public init(id: String = UUID().uuidString, name: String) {
         self.id = id
@@ -146,8 +234,12 @@ public struct Profile: Identifiable, Codable, Equatable, Sendable {
         (inputFallbacks + outputFallbacks).allSatisfy { !$0.uid.isEmpty } &&
         (0...1).contains(managedGainCeiling) &&
         appMixes.allSatisfy { !$0.key.isEmpty && (0...1).contains($0.value.gain) &&
-            $0.value.outputUID?.isEmpty != true } &&
+            $0.value.outputUID?.isEmpty != true && ($0.value.equalizer?.isValid ?? true) &&
+            ($0.value.additionalOutputUIDs?.count ?? 0) <= 3 &&
+            Set($0.value.additionalOutputUIDs ?? []).count == ($0.value.additionalOutputUIDs?.count ?? 0) &&
+            ($0.value.additionalOutputUIDs?.allSatisfy { !$0.isEmpty } ?? true) } &&
         meetingLevels.allSatisfy { !$0.key.isEmpty && (0...1).contains($0.value) } &&
+        (softwareOutputLevels?.allSatisfy { !$0.key.isEmpty && (0...1).contains($0.value) } ?? true) &&
         equalizers.allSatisfy { !$0.key.isEmpty && $0.value.isValid }
     }
 }
@@ -185,14 +277,17 @@ public struct OutputControls: Equatable, Sendable {
     public let canSetVolume: Bool
     public let canSetBalance: Bool
     public let canSetMute: Bool
+    public let usesManagedVolume: Bool
 
     public init(volume: Double? = nil, balance: Double? = nil, muted: Bool? = nil,
-                canSetVolume: Bool = false, canSetBalance: Bool = false, canSetMute: Bool = false) {
+                canSetVolume: Bool = false, canSetBalance: Bool = false, canSetMute: Bool = false,
+                usesManagedVolume: Bool = false) {
         self.volume = volume
         self.balance = balance
         self.muted = muted
         self.canSetVolume = canSetVolume
         self.canSetBalance = canSetBalance
         self.canSetMute = canSetMute
+        self.usesManagedVolume = usesManagedVolume
     }
 }

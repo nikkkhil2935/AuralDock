@@ -103,6 +103,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Codable, Sendabl
     case emergencyBypass
     case toggleMeetingMode
     case toggleInputGuard
+    case appVolumeUp, appVolumeDown, appMute
 
     public var id: String { rawValue }
 
@@ -113,6 +114,9 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Codable, Sendabl
         case .emergencyBypass: "Emergency bypass"
         case .toggleMeetingMode: "Toggle Meeting Mix"
         case .toggleInputGuard: "Toggle Input Guard"
+        case .appVolumeUp: "App Volume Up"
+        case .appVolumeDown: "App Volume Down"
+        case .appMute: "Mute or Unmute App"
         }
     }
 }
@@ -151,7 +155,41 @@ public struct ShortcutBinding: Codable, Equatable, Sendable {
         .emergencyBypass: ShortcutBinding(key: "B", command: true, option: true, shift: true),
         .toggleMeetingMode: ShortcutBinding(key: "M", command: true, option: true),
         .toggleInputGuard: ShortcutBinding(key: "G", command: true, option: true),
+        .appVolumeUp: ShortcutBinding(key: "9", command: true, option: true),
+        .appVolumeDown: ShortcutBinding(key: "8", command: true, option: true),
+        .appMute: ShortcutBinding(key: "0", command: true, option: true),
     ]
+}
+
+public enum VolumeStep: String, CaseIterable, Codable, Sendable {
+    case coarse, normal, fine, extraFine
+
+    public var amount: Double {
+        switch self {
+        case .coarse: 0.125
+        case .normal: 0.0625
+        case .fine: 0.025
+        case .extraFine: 0.01
+        }
+    }
+
+    public var title: String { self == .extraFine ? "Extra-Fine" : rawValue.capitalized }
+}
+
+public enum AppearanceChoice: String, CaseIterable, Codable, Sendable {
+    case system, light, dark
+}
+
+public enum PopupDensity: String, CaseIterable, Codable, Sendable {
+    case compact, comfortable, spacious
+}
+
+public enum StatusIconChoice: String, CaseIterable, Codable, Sendable {
+    case automatic, speaker, waveform, equalizer
+}
+
+public enum VolumeHUDStyle: String, CaseIterable, Codable, Sendable {
+    case tahoe, classic
 }
 
 public struct FrontendPreferences: Codable, Equatable, Sendable {
@@ -166,6 +204,13 @@ public struct FrontendPreferences: Codable, Equatable, Sendable {
     public var extraMeetingBundleIDs: Set<String> = []
     public var shortcutBindings: [ShortcutAction: ShortcutBinding] = ShortcutBinding.defaults
     public var allowAudioControlLinks: Bool?
+    public var volumeStep: VolumeStep?
+    public var appearance: AppearanceChoice?
+    public var popupDensity: PopupDensity?
+    public var statusIcon: StatusIconChoice?
+    public var volumeHUDStyle: VolumeHUDStyle?
+    public var handleMediaKeys: Bool?
+    public var hiddenDevices: Set<String>?
     public var onboardingDismissed: Bool = false
     public var compactInCallMode: Bool = true
 

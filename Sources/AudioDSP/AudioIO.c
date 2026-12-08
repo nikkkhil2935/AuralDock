@@ -11,6 +11,7 @@ enum { mix = 0, meter = 1, tone = 2 };
 struct ADIO {
     ADDSP *dsp;
     unsigned mode;
+    unsigned outputCount;
     double rate;
     uint32_t toneFrame;
     _Atomic(bool) enabled;
@@ -19,11 +20,13 @@ struct ADIO {
     _Atomic(uint64_t) frames;
 };
 
-ADIO *ad_io_create(double rate, unsigned mode) {
-    if (!isfinite(rate) || rate < 32000 || rate > 192000 || mode > tone) return NULL;
+ADIO *ad_io_create(double rate, unsigned mode, unsigned outputCount) {
+    if (!isfinite(rate) || rate < 32000 || rate > 192000 || mode > tone ||
+        outputCount == 0 || outputCount > 4) return NULL;
     ADIO *io = calloc(1, sizeof(*io));
     if (!io) return NULL;
     io->mode = mode;
+    io->outputCount = outputCount;
     io->rate = rate;
     io->dsp = mode == mix ? ad_dsp_create(rate) : NULL;
     if (mode == mix && !io->dsp) { free(io); return NULL; }
@@ -56,6 +59,23 @@ static uint32_t float_frames(const AudioBuffer *buffer) {
     return buffer->mDataByteSize % stride == 0 ? buffer->mDataByteSize / stride : 0;
 }
 
+static uint32_t render_mix(ADIO *io, const AudioBufferList *input, AudioBufferList *output) {
+    if (!input || !output || input->mNumberBuffers != 1 ||
+        output->mNumberBuffers != io->outputCount || input->mBuffers[0].mNumberChannels != 2) return 0;
+    uint32_t frames = float_frames(&input->mBuffers[0]);
+    for (UInt32 index = 0; index < output->mNumberBuffers; ++index) {
+        AudioBuffer *buffer = &output->mBuffers[index];
+        if (buffer->mNumberChannels != 2 || float_frames(buffer) != frames) return 0;
+    }
+    if (!frames) return 0;
+    const AudioBuffer *first = &output->mBuffers[0];
+    ad_dsp_render(io->dsp, input->mBuffers[0].mData, first->mData, frames);
+    for (UInt32 index = 1; index < output->mNumberBuffers; ++index) {
+        memcpy(output->mBuffers[index].mData, first->mData, first->mDataByteSize);
+    }
+    return frames;
+}
+
 static OSStatus render(AudioObjectID device, const AudioTimeStamp *now,
                        const AudioBufferList *input, const AudioTimeStamp *inputTime,
                        AudioBufferList *output, const AudioTimeStamp *outputTime, void *context) {
@@ -66,12 +86,8 @@ static OSStatus render(AudioObjectID device, const AudioTimeStamp *now,
         return noErr;
     }
     uint32_t frames = 0;
-    if (io->mode == mix && input && output && input->mNumberBuffers == 1 &&
-        output->mNumberBuffers == 1 && input->mBuffers[0].mNumberChannels == 2 &&
-        output->mBuffers[0].mNumberChannels == 2) {
-        frames = float_frames(&input->mBuffers[0]);
-        if (frames != float_frames(&output->mBuffers[0])) frames = 0;
-        if (frames) ad_dsp_render(io->dsp, input->mBuffers[0].mData, output->mBuffers[0].mData, frames);
+    if (io->mode == mix) {
+        frames = render_mix(io, input, output);
     } else if (io->mode == meter && input) {
         silence(output);
         float peak = atomic_load(&io->peak);

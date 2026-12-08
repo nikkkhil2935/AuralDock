@@ -5,24 +5,44 @@ public struct EQPreset: Identifiable, Equatable, Sendable {
     public let id: String
     public let name: String
     public let equalizer: Equalizer
+    public let category: String
 
-    public init(id: String, name: String, equalizer: Equalizer) {
+    public init(id: String, name: String, category: String = "General", equalizer: Equalizer) {
         self.id = id
         self.name = name
         self.equalizer = equalizer
+        self.category = category
     }
 
-    public static let bandFrequenciesHz: [Int] = [80, 250, 1000, 4000, 12000]
-    public static let bandLabels: [String] = ["80 Hz", "250 Hz", "1 kHz", "4 kHz", "12 kHz"]
+    public static let bandLabels = ["31.5 Hz", "63 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz"]
+    public static let categories = ["General", "Music", "Speech", "Gaming", "Listening"]
 
     public static let builtIn: [EQPreset] = [
-        EQPreset(id: "flat", name: "Flat (Bypass)", equalizer: Equalizer(bandGains: [0, 0, 0, 0, 0], bypassed: true)),
-        EQPreset(id: "bass", name: "Bass Boost", equalizer: .bass),
-        EQPreset(id: "treble", name: "Treble Boost", equalizer: .treble),
-        EQPreset(id: "vocal", name: "Vocal Clarity", equalizer: Equalizer(bandGains: [-2, 0, 3, 2, 1], bypassed: false)),
-        EQPreset(id: "podcast", name: "Podcast & Speech", equalizer: Equalizer(bandGains: [-3, 1, 3, 2, 0], bypassed: false)),
-        EQPreset(id: "warm", name: "Warm Acoustic", equalizer: Equalizer(bandGains: [2, 1, 0, -1, -2], bypassed: false)),
+        EQPreset(id: "flat", name: "Flat (Bypass)", equalizer: Equalizer()),
+        preset("bass", "Bass Boost", "General", [3, 4, 3, 1, 0, 0, 0, 0, 0, 0]),
+        preset("treble", "Treble Boost", "General", [0, 0, 0, 0, 0, 0, 0, 1, 3, 3]),
+        preset("balanced", "Balanced", "General", [1, 2, 1, 0, -1, 0, 1, 1, 0, 0]),
+        preset("warm", "Warm Acoustic", "Music", [0, 1, 2, 1, 0, 0, 0, -1, -2, -2]),
+        preset("rock", "Rock", "Music", [2, 3, 2, 0, -1, -1, 0, 2, 2, 1]),
+        preset("dance", "Dance", "Music", [4, 4, 2, 0, -1, 0, 0, 1, 2, 2]),
+        preset("jazz", "Jazz", "Music", [1, 2, 1, 0, 0, -1, 0, 1, 2, 1]),
+        preset("vocal", "Vocal Clarity", "Speech", [-4, -3, -2, 0, 1, 2, 3, 2, 0, 0]),
+        preset("podcast", "Podcast", "Speech", [-5, -4, -2, 0, 1, 2, 3, 1, 0, -1]),
+        preset("dialogue", "Dialogue", "Speech", [-5, -3, -1, 0, 2, 2, 3, 1, -1, -2]),
+        preset("soft-speech", "Soft Speech", "Speech", [-4, -2, 0, 1, 2, 2, 1, 0, -1, -2]),
+        preset("footsteps", "Footsteps", "Gaming", [-5, -4, -2, 0, 1, 2, 3, 3, 1, 0]),
+        preset("cinematic", "Cinematic", "Gaming", [3, 3, 1, 0, 0, 0, 1, 1, 1, 2]),
+        preset("chat", "Team Chat", "Gaming", [-5, -4, -2, 1, 2, 3, 2, 1, -1, -2]),
+        preset("arcade", "Arcade", "Gaming", [1, 3, 2, 0, -1, 0, 1, 2, 2, 1]),
+        preset("night", "Late Night", "Listening", [-4, -3, -2, 0, 1, 1, 2, 0, -1, -2]),
+        preset("gentle", "Gentle Highs", "Listening", [0, 0, 0, 0, 0, 0, -1, -2, -3, -4]),
+        preset("rumble", "Reduce Rumble", "Listening", [-6, -4, -2, 0, 0, 0, 0, 0, 0, 0]),
+        preset("air", "Air", "Listening", [0, 0, 0, 0, 0, 0, 0, 1, 2, 3]),
     ]
+
+    private static func preset(_ id: String, _ name: String, _ category: String, _ gains: [Double]) -> EQPreset {
+        EQPreset(id: id, name: name, category: category, equalizer: Equalizer(bandGains: gains, bypassed: false))
+    }
 
     public static func matchingPreset(for equalizer: Equalizer) -> EQPreset? {
         if equalizer.bypassed {

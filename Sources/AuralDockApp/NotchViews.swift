@@ -131,6 +131,7 @@ struct NotchHostView: View {
 struct TransientHUDView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let message: TransientHUDMessage
+    var style: VolumeHUDStyle = .tahoe
 
     var body: some View {
         HStack(spacing: 10) {
@@ -148,14 +149,17 @@ struct TransientHUDView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background {
-            if reduceTransparency {
+            if style == .classic {
+                RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .windowBackgroundColor))
+            } else if reduceTransparency {
                 Capsule().fill(Color(nsColor: .controlBackgroundColor))
             } else {
                 Capsule().fill(.regularMaterial)
             }
         }
         .overlay {
-            Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            RoundedRectangle(cornerRadius: style == .classic ? 12 : 30)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
         }
         .shadow(color: Color.black.opacity(0.18), radius: 10, y: 4)
         .accessibilityElement(children: .combine)
