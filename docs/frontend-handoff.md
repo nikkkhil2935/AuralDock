@@ -1,6 +1,6 @@
 # AuralDock frontend handoff
 
-Use the AuralDock v1 PRD for the SwiftUI and AppKit shell. Add the repository as a local Swift package and link the `AuralDockCore` and `AuralDockMac` products in an arm64 macOS 27 app target.
+Use the AuralDock v1 PRD for the SwiftUI and AppKit shell. Add the repository as a local Swift package and link the `AuralDockCore` and `AuralDockMac` products in an arm64 app target with a macOS 14.2 deployment target. Guard Liquid Glass APIs for macOS 26 and newer.
 
 ## Lifecycle and commands
 

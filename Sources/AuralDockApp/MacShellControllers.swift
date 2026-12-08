@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import OSLog
 import SwiftUI
 import AuralDockCore
 import AuralDockMac
@@ -9,6 +10,7 @@ extension MacAudioRuntime: AudioRuntimeDriving {}
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let lifecycleLog = Logger(subsystem: "com.auraldock.app", category: "lifecycle")
     private var viewModel: AuralDockViewModel?
     private var statusBarController: StatusBarController?
     private var notchPanelController: NotchPanelController?
@@ -78,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if model.needsOnboarding {
                 coordinator.openOnboarding()
             }
+            lifecycleLog.notice("AuralDock finished launching")
         } catch {
             presentStartupFailure(error)
         }

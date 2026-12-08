@@ -1,12 +1,16 @@
 name: macOS build
 
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  test:
+  build:
     runs-on: xcode-27
     timeout-minutes: 15
     steps:
@@ -20,10 +24,55 @@ jobs:
         run: |
           bash scripts/build-app.sh
           codesign --verify --strict --verbose=2 build/AuralDock.app
-          lipo -verify_arch arm64 build/AuralDock.app/Contents/MacOS/AuralDock
+          binary=build/AuralDock.app/Contents/MacOS/AuralDock
+          lipo -verify_arch arm64 "$binary"
+          minimum_os="$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' build/AuralDock.app/Contents/Info.plist)"
+          executable_minimum="$(xcrun vtool -show-build "$binary" | awk '$1 == "minos" {print $2}')"
+          test "$minimum_os" = "14.2"
+          test "$executable_minimum" = "$minimum_os"
           ditto -c -k --keepParent build/AuralDock.app build/AuralDock-macOS-arm64.zip
+          staging="$(mktemp -d "${RUNNER_TEMP}/auraldock-dmg.XXXXXX")"
+          trap 'rm -rf "$staging"' EXIT
+          ditto build/AuralDock.app "$staging/AuralDock.app"
+          ln -s /Applications "$staging/Applications"
+          hdiutil create -volname AuralDock -srcfolder "$staging" -format UDZO build/AuralDock-macOS-arm64.dmg
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: AuralDock-macOS-arm64
-          path: build/AuralDock-macOS-arm64.zip
+          path: |
+            build/AuralDock-macOS-arm64.zip
+            build/AuralDock-macOS-arm64.dmg
           if-no-files-found: error
+  compatibility:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: AuralDock-macOS-arm64
+      - name: Install and launch AuralDock
+        run: |
+          sw_vers
+          test "$(uname -m)" = arm64
+          mount_dir="$(mktemp -d "${RUNNER_TEMP}/auraldock-volume.XXXXXX")"
+          hdiutil attach AuralDock-macOS-arm64.dmg -readonly -nobrowse -mountpoint "$mount_dir"
+          trap 'hdiutil detach "$mount_dir"' EXIT
+          app="$RUNNER_TEMP/AuralDock.app"
+          test "$(readlink "$mount_dir/Applications")" = /Applications
+          ditto "$mount_dir/AuralDock.app" "$app"
+          codesign --verify --strict --verbose=2 "$app"
+          open -n -g "$app"
+          for attempt in {1..10}; do
+            pgrep -x AuralDock && break
+            sleep 1
+          done
+          sleep 5
+          pgrep -x AuralDock
+          /usr/bin/log show --last 1m --style compact \
+            --predicate 'subsystem == "com.auraldock.app" AND category == "lifecycle"' \
+            | grep 'AuralDock finished launching'

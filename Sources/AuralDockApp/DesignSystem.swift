@@ -148,9 +148,12 @@ private struct AuralGlassModifier<S: Shape>: ViewModifier {
         if reduceTransparency {
             content
                 .background(Color(nsColor: .controlBackgroundColor), in: shape)
-        } else {
+        } else if #available(macOS 26, *) {
             content
                 .glassEffect(.regular.interactive(), in: shape)
+        } else {
+            content
+                .background(.regularMaterial, in: shape)
         }
     }
 }
