@@ -40,7 +40,7 @@ public struct PortableAudioProfile: Codable, Equatable, Sendable {
         PresetArchive.validName(name) && appMixes.count <= 64 && meetingLevels.count <= 64 &&
         appMixes.keys.allSatisfy(PresetArchive.validBundle) &&
         meetingLevels.keys.allSatisfy(PresetArchive.validBundle) &&
-        appMixes.values.allSatisfy { $0.outputUID == nil && $0.additionalOutputUIDs == nil } &&
+        appMixes.values.allSatisfy { $0.outputUID == nil && $0.additionalOutputUIDs == nil && $0.experimentalMixedRates != true } &&
         (duckingRules?.allSatisfy {
             PresetArchive.validBundle($0.triggerBundleID) && PresetArchive.validBundle($0.targetBundleID)
         } ?? true) && originalValuesAreValid

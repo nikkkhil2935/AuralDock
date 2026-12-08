@@ -368,6 +368,29 @@ struct AudioBackendTests {
         #expect(mixer.requests.isEmpty)
     }
 
+    @Test func mixedRatePreferencePropagatesAndFailureDoesNotReleaseHeldTap() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store, mixer: mixer)
+        let bundle = "example.player"
+        var settings = store.settings
+        settings.profiles[0].appMixes[bundle] = AppMix(additionalOutputUIDs: ["speaker"], experimentalMixedRates: true)
+        try backend.updateSettings(settings)
+        try backend.enableMixing(for: bundle)
+        backend.refresh()
+        #expect(mixer.requests[bundle]?.experimentalMixedRates == true)
+        #expect(mixer.requests[bundle]?.additionalOutputUIDs == ["speaker"])
+        mixer.failApplyFor.insert(bundle)
+        let failure = backend.refresh()
+        #expect(failure.mixer[bundle] == .failed)
+        #expect(mixer.paused.contains(bundle))
+        #expect(mixer.requests[bundle] != nil)
+        #expect(hardware.writes.isEmpty)
+        try backend.emergencyBypass()
+        #expect(mixer.requests.isEmpty)
+    }
+
     @Test func conflictScanIsReadOnlyAndIncludesArmedDestinations() throws {
         let hardware = TestHAL()
         let mixer = TestMixer()

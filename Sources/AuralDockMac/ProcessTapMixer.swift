@@ -19,10 +19,16 @@ final class ProcessTapMixer: AudioMixer {
         let outputUIDs = [request.outputUID] + request.additionalOutputUIDs
         let outputs = try outputUIDs.map { try hal.resolve($0, for: .output) }
         let rates = try outputs.map { try TapSession.outputFormat($0).mSampleRate }
-        let nominalRates = try outputs.map { try HAL.read($0, HAL.address(kAudioDevicePropertyNominalSampleRate), initial: Float64(0)) }
+        // Preserve the existing same-rate path on devices where nominal-rate
+        // metadata is unavailable; an experimental negotiation must read it.
+        let nominalRates = try outputs.enumerated().map { index, output -> Double in
+            if request.experimentalMixedRates {
+                return try HAL.read(output, HAL.address(kAudioDevicePropertyNominalSampleRate), initial: Float64(0))
+            }
+            return rates[index]
+        }
         let plan = try MixedRateRoutingPlan(outputUIDs: outputUIDs, streamRates: rates,
                                            nominalRates: nominalRates, optedIn: request.experimentalMixedRates)
-        let rate = plan.primaryRate
         let old = sessions[request.bundleID]
         let sourceIDs = processes.map(\.id)
         let identities = processes.map(\.pid)
@@ -231,7 +237,7 @@ private final class TapSession {
         }
         for stream in [input] + outputs {
             let format = try HAL.floatFormat(stream, kAudioStreamPropertyVirtualFormat)
-            guard format.mChannelsPerFrame == 2, format.mSampleRate == rate else { throw BackendError.unsupported }
+            guard format.mChannelsPerFrame == 2, MixedRateRoutingPlan.sameRate(format.mSampleRate, rate) else { throw BackendError.unsupported }
         }
         if plan.requiresConversion { try verifyMixedRateNegotiation() }
         let io = try AudioIO(device: aggregate, rate: rate, mode: 0, outputCount: UInt32(outputs.count))
@@ -246,6 +252,8 @@ private final class TapSession {
     /// Verify the common callback domain and negotiated composition before
     /// enabling rendering. Core Audio owns the SRC and drift compensation.
     private func verifyMixedRateNegotiation() throws {
+        let active = try HAL.ids(aggregate, HAL.address(kAudioAggregateDevicePropertyActiveSubDeviceList))
+        guard active.count == outputUIDs.count, Set(active).count == active.count else { throw BackendError.verificationFailed }
         let composition = try HAL.aggregateComposition(aggregate)
         guard let primary = composition[kAudioAggregateDeviceMainSubDeviceKey] as? String,
               let list = composition[kAudioAggregateDeviceSubDeviceListKey] as? [[String: Any]],
