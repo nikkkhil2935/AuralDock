@@ -40,10 +40,11 @@ private final class WheelRegionView: NSView {
             // AppKit delivers local event monitors synchronously on the main thread.
             // Keep the non-Sendable NSEvent within this callback, and return only
             // a Sendable decision from the checked main-actor scope.
+            guard Thread.isMainThread else { return event }
             nonisolated(unsafe) let mainThreadEvent = event
             let consumed = MainActor.assumeIsolated {
                 guard let self else { return false }
-                return self.handle(mainThreadEvent) == nil
+                return self.shouldConsume(mainThreadEvent)
             }
             return consumed ? nil : event
         }
@@ -54,15 +55,15 @@ private final class WheelRegionView: NSView {
         monitor = nil
     }
 
-    private func handle(_ event: NSEvent) -> NSEvent? {
+    private func shouldConsume(_ event: NSEvent) -> Bool {
         guard let adjust, window != nil, event.window == window, !isHiddenOrHasHiddenAncestor,
               bounds.contains(convert(event.locationInWindow, from: nil)),
-              abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else { return event }
+              abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else { return false }
         if event.momentumPhase.isEmpty {
             let scale = event.hasPreciseScrollingDeltas ? 10.0 : 1.0
             adjust(min(4, max(-4, event.scrollingDeltaY / scale)))
         }
-        return nil
+        return true
     }
 }
 #endif

@@ -30,9 +30,16 @@ final class MediaKeyController {
         let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                                     options: .defaultTap, eventsOfInterest: mask,
                                     callback: { _, type, event, context in
-            guard let context else { return Unmanaged.passUnretained(event) }
+            // This tap's run-loop source is installed on the main run loop below.
+            // Never transfer the borrowed CGEvent or its unmanaged return value
+            // across an isolation boundary; only the synchronous consume decision.
+            guard Thread.isMainThread, let context else { return Unmanaged.passUnretained(event) }
             let owner = Unmanaged<MediaKeyController>.fromOpaque(context).takeUnretainedValue()
-            return MainActor.assumeIsolated { owner.handle(type, event: event) }
+            nonisolated(unsafe) let mainThreadEvent = event
+            let consumed = MainActor.assumeIsolated {
+                owner.shouldConsume(type, event: mainThreadEvent)
+            }
+            return consumed ? nil : Unmanaged.passUnretained(event)
         }, userInfo: Unmanaged.passUnretained(self).toOpaque())
         guard let tap, let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else { return }
         self.tap = tap
@@ -41,7 +48,7 @@ final class MediaKeyController {
         CGEvent.tapEnable(tap: tap, enable: true)
     }
 
-    private func handle(_ type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    private func shouldConsume(_ type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             capturedKeys.removeAll()
@@ -49,18 +56,18 @@ final class MediaKeyController {
         guard type.rawValue == NSEvent.EventType.systemDefined.rawValue,
               let native = NSEvent(cgEvent: event), native.subtype.rawValue == 8,
               let key = MediaVolumeKey(rawValue: (native.data1 >> 16) & 0xffff) else {
-            return Unmanaged.passUnretained(event)
+            return false
         }
         let state = (native.data1 >> 8) & 0xff
-        if state == 0x0b, capturedKeys.remove(key) != nil { return nil }
+        if state == 0x0b, capturedKeys.remove(key) != nil { return true }
         if state == 0x0a {
-            if key == .mute && capturedKeys.contains(key) { return nil }
+            if key == .mute && capturedKeys.contains(key) { return true }
             if perform(key) {
                 capturedKeys.insert(key)
-                return nil
+                return true
             }
         }
-        return Unmanaged.passUnretained(event)
+        return false
     }
 }
 #endif
