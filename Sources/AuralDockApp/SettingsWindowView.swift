@@ -647,10 +647,13 @@ struct SettingsWindowView: View {
     private var privacySection: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
             AuralSurfaceCard {
+                RecordingLibraryControls(viewModel: viewModel)
+            }
+            AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingM) {
                     Text("Local-First Privacy Guarantees")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("• No microphone or system audio is ever recorded, saved to disk, or transmitted.")
+                    Text("• Microphone samples are never saved. Application playback is saved locally only when you explicitly start recording; no audio is uploaded.")
                         .font(.system(size: 12))
                     Text("• Incident logs store only timestamps, reason codes, outcomes, and transport categories.")
                         .font(.system(size: 12))

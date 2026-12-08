@@ -290,6 +290,7 @@ public final class AuralDockViewModel {
 
     private func applySnapshot(_ next: BackendSnapshot) {
         snapshot = next
+        recordingStatus = backend.recordingStatus
         preflight = next.preflight
         incidents = backend.store.incidents(at: clock()).reversed()
         if let selected = selectedControlOutputUID,
@@ -307,6 +308,24 @@ public final class AuralDockViewModel {
     }
 
     // MARK: - Device Selection & Hardware Controls
+
+    public private(set) var recordingStatus: PlaybackRecordingStatus?
+    public func startPlaybackRecording(for bundleID: String) {
+        runAction {
+            try backend.startRecording(for: bundleID)
+            recordingStatus = backend.recordingStatus
+        }
+    }
+    public func stopPlaybackRecording() {
+        backend.stopRecording()
+        recordingStatus = backend.recordingStatus
+    }
+    public func deletePlaybackRecording(_ url: URL) {
+        runAction {
+            try backend.deleteRecording(url)
+            recordingStatus = backend.recordingStatus
+        }
+    }
 
     public private(set) var microphoneMuteReport: MicrophoneMuteReport?
 

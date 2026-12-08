@@ -8,6 +8,7 @@ final class ProcessTapMixer: AudioMixer {
     private let hal: CoreAudioHAL
     private var sessions: [String: TapSession] = [:]
     private var retiring: [TapSession] = []
+    private let recorder = PlaybackRecorder()
 
     init(hal: CoreAudioHAL) { self.hal = hal }
 
@@ -31,6 +32,7 @@ final class ProcessTapMixer: AudioMixer {
         guard processes.contains(where: \.isPlaying) ||
               (old?.hasRendered == true && old?.sourceIDs == sourceIDs && old?.identities == identities) else {
             if let old {
+                if recorder.activeBundleID == request.bundleID { recorder.stop(reason: "Playback source unavailable") }
                 old.pause()
                 if old.sourceIDs != sourceIDs || old.identities != identities {
                     try release(request.bundleID)
@@ -43,6 +45,9 @@ final class ProcessTapMixer: AudioMixer {
                   bundleIDs.contains { $0.id == target.id && $0.pid == target.pid && $0.bundleID == request.bundleID }
               }) else { throw BackendError.processUnavailable }
 
+        if recorder.activeBundleID == request.bundleID {
+            recorder.stop(reason: "Audio route or source changed")
+        }
         old?.pause()
         let next = TapSession(outputs: outputs, outputUIDs: outputUIDs, sourceIDs: sourceIDs,
                               identities: identities, rate: rate)
@@ -62,9 +67,24 @@ final class ProcessTapMixer: AudioMixer {
         }
     }
 
-    func suspend(_ bundleID: String) { sessions[bundleID]?.pause() }
+    func suspend(_ bundleID: String) {
+        if recorder.activeBundleID == bundleID { recorder.stop(reason: "Audio route suspended") }
+        sessions[bundleID]?.pause()
+    }
+
+    var recordingStatus: PlaybackRecordingStatus? { recorder.status }
+
+    func startRecording(_ bundleID: String) throws {
+        guard let session = sessions[bundleID], session.health == .rendering,
+              let ring = session.recordingRing else { throw BackendError.unsupported }
+        try recorder.start(bundleID: bundleID, ring: ring, rate: session.rate)
+    }
+
+    func stopRecording() { recorder.stop() }
+    func deleteRecording(_ url: URL) throws { try recorder.delete(url) }
 
     func release(_ bundleID: String) throws {
+        if recorder.activeBundleID == bundleID { recorder.stop(reason: "Audio tap released") }
         if let old = sessions[bundleID] {
             old.pause()
             try old.close()
@@ -74,6 +94,7 @@ final class ProcessTapMixer: AudioMixer {
     }
 
     func releaseAll() throws {
+        recorder.stop(reason: "Audio engine stopped")
         for session in sessions.values { session.pause() }
         for bundle in Array(sessions.keys) {
             do {
@@ -132,6 +153,8 @@ private final class TapSession {
         guard format.mChannelsPerFrame == 2 else { throw BackendError.unsupported }
         return format
     }
+
+    var recordingRing: OpaquePointer? { io?.recordingRing }
 
     var hasRendered: Bool { (io?.frames ?? 0) > 0 }
     var isFailed: Bool { closing || io?.failed == true }

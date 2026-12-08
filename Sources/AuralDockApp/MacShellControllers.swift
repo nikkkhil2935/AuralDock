@@ -144,6 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = viewModel.isPanelPresented
             _ = viewModel.isInCallContext
             _ = viewModel.snapshot.processes
+            _ = viewModel.recordingStatus
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.syncPresentedSurfaces()
@@ -311,10 +312,14 @@ final class StatusBarController: NSObject {
         }
         let shownName = Date.now < showOutputUntil
             ? output?.transport.symbolName(for: .output) ?? symbolName : symbolName
-        let symbol = NSImage(systemSymbolName: shownName, accessibilityDescription: readiness.headline)
-        symbol?.isTemplate = true
+        let recording = viewModel.recordingStatus?.state == .recording
+        let symbol = NSImage(systemSymbolName: recording ? "record.circle.fill" : shownName,
+                             accessibilityDescription: recording ? "Recording application audio" : readiness.headline)
+        symbol?.isTemplate = !recording
         button.image = symbol
-        button.toolTip = "AuralDock — \(readiness.headline)"
+        button.contentTintColor = recording ? .systemRed : nil
+        button.title = recording ? " REC" : ""
+        button.toolTip = recording ? "AuralDock — Recording application audio" : "AuralDock — \(readiness.headline)"
     }
 
     @objc private func handleStatusButtonClick(_ sender: AnyObject?) {
@@ -461,6 +466,7 @@ final class NotchPanelController: NSObject {
             && !isExpanded
             && viewModel.readiness.state == .verified
             && !viewModel.isInCallContext
+            && viewModel.recordingStatus?.state != .recording
             && !(viewModel.snapshot.processes ?? []).contains(where: { $0.isPlaying })
         if shouldHideIdle {
             hoverTask?.cancel()
