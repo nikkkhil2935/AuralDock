@@ -78,9 +78,9 @@ struct Probe {
             // Only expose finite readable/writable scalar parameters. Duplicate
             // addresses are omitted rather than editing an ambiguous target.
             let grouped = Dictionary(grouping: writable, by: \.address)
-            let infos = grouped.values.filter { $0.count == 1 }.compactMap { group -> AudioUnitParameterInfo? in
+            let infos = grouped.values.filter { $0.count == 1 }.compactMap { group -> AUProbeParameterDescriptor? in
                 guard let p = group.first else { return nil }
-                let info = AudioUnitParameterInfo(address: p.address, name: String(p.displayName.prefix(160)),
+                let info = AUProbeParameterDescriptor(address: p.address, name: String(p.displayName.prefix(160)),
                     minimum: p.minValue, maximum: p.maxValue, value: p.value)
                 return info.isValid ? info : nil
             }.sorted { $0.address < $1.address }

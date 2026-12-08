@@ -30,15 +30,15 @@ struct AudioUnitChainTests {
     }
 
     @Test func parameterMetadataBounds() {
-        let info = AudioUnitParameterInfo(address: 1, name: "Mix", minimum: 0, maximum: 1, value: 0.5)
+        let info = AUProbeParameterDescriptor(address: 1, name: "Mix", minimum: 0, maximum: 1, value: 0.5)
         #expect(info.isValid)
         #expect(info.permits(0))
         #expect(info.permits(1))
         #expect(!info.permits(1.01))
         #expect(!info.permits(.infinity))
-        #expect(!AudioUnitParameterInfo(address: 1, name: "Mix", minimum: 1, maximum: 0, value: 0).isValid)
-        #expect(!AudioUnitParameterInfo(address: 1, name: "Mix", minimum: 0, maximum: 1, value: 2).isValid)
-        #expect(!AudioUnitParameterInfo(address: 1, name: "", minimum: 0, maximum: 1, value: 0).isValid)
+        #expect(!AUProbeParameterDescriptor(address: 1, name: "Mix", minimum: 1, maximum: 0, value: 0).isValid)
+        #expect(!AUProbeParameterDescriptor(address: 1, name: "Mix", minimum: 0, maximum: 1, value: 2).isValid)
+        #expect(!AUProbeParameterDescriptor(address: 1, name: "", minimum: 0, maximum: 1, value: 0).isValid)
     }
 
     @Test func probeMatchesOnlyExactChainAndNonBypassedStages() throws {

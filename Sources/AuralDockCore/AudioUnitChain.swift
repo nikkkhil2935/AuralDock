@@ -41,7 +41,7 @@ public struct AudioUnitChain: Codable, Equatable, Sendable {
     }
 }
 
-public struct AudioUnitParameterInfo: Codable, Equatable, Identifiable, Sendable {
+public struct AUProbeParameterDescriptor: Codable, Equatable, Identifiable, Sendable {
     public var id: UInt64 { address }
     public let address: UInt64
     public let name: String
@@ -59,8 +59,8 @@ public struct AudioUnitParameterInfo: Codable, Equatable, Identifiable, Sendable
 public struct AudioUnitProbeStage: Codable, Equatable, Sendable {
     public let id: UUID
     public let latencySeconds: Double
-    public let parameters: [AudioUnitParameterInfo]
-    public init(id: UUID, latencySeconds: Double, parameters: [AudioUnitParameterInfo]) {
+    public let parameters: [AUProbeParameterDescriptor]
+    public init(id: UUID, latencySeconds: Double, parameters: [AUProbeParameterDescriptor]) {
         self.id = id; self.latencySeconds = latencySeconds; self.parameters = parameters
     }
     public var isValid: Bool {
