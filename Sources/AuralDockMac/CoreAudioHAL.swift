@@ -424,6 +424,7 @@ final class AudioIO {
     var failed: Bool { ad_io_failed(io) }
     var frames: UInt64 { ad_io_frames(io) }
     var peak: Float { ad_io_peak(io) }
+    var recordingRing: OpaquePointer? { released ? nil : ad_io_recording(io) }
     var enabled: Bool = false {
         didSet { if !released { ad_io_enable(io, enabled) } }
     }

@@ -93,8 +93,16 @@ public protocol AudioMixer: AnyObject {
     func releaseAll() throws
     func health(_ bundleID: String) -> MixerHealth?
     func playbackPeak(_ bundleID: String) -> Double?
+    var recordingStatus: PlaybackRecordingStatus? { get }
+    func startRecording(_ bundleID: String) throws
+    func stopRecording()
+    func deleteRecording(_ url: URL) throws
 }
 
 public extension AudioMixer {
     func playbackPeak(_ bundleID: String) -> Double? { nil }
+    var recordingStatus: PlaybackRecordingStatus? { nil }
+    func startRecording(_ bundleID: String) throws { throw BackendError.unsupported }
+    func stopRecording() {}
+    func deleteRecording(_ url: URL) throws { throw BackendError.unsupported }
 }

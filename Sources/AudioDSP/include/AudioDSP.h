@@ -25,6 +25,17 @@ bool ad_dsp_set_voice_clarity(ADDSP *dsp, uint32_t mode, float strength);
 bool ad_dsp_set_normalization(ADDSP *dsp, bool enabled, float targetDBFS);
 void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames);
 
+// Single producer (audio callback), single consumer (control thread).
+typedef struct ADRecordingRing ADRecordingRing;
+ADRecordingRing *ad_record_create(size_t capacityFrames);
+void ad_record_destroy(ADRecordingRing *ring);
+bool ad_record_start(ADRecordingRing *ring);
+void ad_record_stop(ADRecordingRing *ring);
+bool ad_record_quiescent(ADRecordingRing *ring);
+size_t ad_record_write(ADRecordingRing *ring, const float *stereo, size_t frames);
+size_t ad_record_read(ADRecordingRing *ring, float *stereo, size_t capacityFrames);
+uint64_t ad_record_dropped(ADRecordingRing *ring);
+
 #ifdef __APPLE__
 #include <CoreAudio/CoreAudio.h>
 
@@ -35,6 +46,7 @@ void ad_io_destroy(ADIO *io);
 void ad_io_enable(ADIO *io, bool enabled);
 ADDSP *ad_io_dsp(ADIO *io);
 float ad_io_peak(ADIO *io);
+ADRecordingRing *ad_io_recording(ADIO *io);
 uint64_t ad_io_frames(ADIO *io);
 bool ad_io_failed(ADIO *io);
 OSStatus ad_io_install(AudioObjectID device, ADIO *io, AudioDeviceIOProcID *token);

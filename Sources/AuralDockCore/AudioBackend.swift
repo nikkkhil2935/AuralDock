@@ -80,6 +80,20 @@ public final class AudioBackend {
     }
 
     public var mixerAvailable: Bool { mixer != nil }
+    public var recordingStatus: PlaybackRecordingStatus? { mixer?.recordingStatus }
+
+    public func startRecording(for bundleID: String) throws {
+        guard mode != .bypassed, armedApps.contains(bundleID),
+              !failedApps.contains(bundleID), let mixer,
+              mixer.health(bundleID) == .rendering else { throw BackendError.mixerDisabled }
+        try mixer.startRecording(bundleID)
+    }
+
+    public func stopRecording() { mixer?.stopRecording() }
+    public func deleteRecording(_ url: URL) throws {
+        guard let mixer else { throw BackendError.mixerDisabled }
+        try mixer.deleteRecording(url)
+    }
 
     /// Read only existing managed taps; never arm audio capture for the notch.
     public func managedPlaybackPeak(for bundleID: String) -> Double? {

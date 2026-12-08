@@ -10,6 +10,7 @@ enum { mix = 0, meter = 1, tone = 2 };
 
 struct ADIO {
     ADDSP *dsp;
+    ADRecordingRing *recording;
     unsigned mode;
     unsigned outputCount;
     double rate;
@@ -30,6 +31,9 @@ ADIO *ad_io_create(double rate, unsigned mode, unsigned outputCount) {
     io->rate = rate;
     io->dsp = mode == mix ? ad_dsp_create(rate) : NULL;
     if (mode == mix && !io->dsp) { free(io); return NULL; }
+    // The ring is allocated before installing the callback and freed only after
+    // the callback is destroyed. A failed optional allocation disables recording only.
+    io->recording = mode == mix ? ad_record_create(262144) : NULL;
     atomic_init(&io->enabled, false);
     atomic_init(&io->failed, false);
     atomic_init(&io->peak, 0);
@@ -37,10 +41,11 @@ ADIO *ad_io_create(double rate, unsigned mode, unsigned outputCount) {
     return io;
 }
 
-void ad_io_destroy(ADIO *io) { ad_dsp_destroy(io->dsp); free(io); }
+void ad_io_destroy(ADIO *io) { ad_record_destroy(io->recording); ad_dsp_destroy(io->dsp); free(io); }
 void ad_io_enable(ADIO *io, bool enabled) { atomic_store(&io->enabled, enabled); }
 ADDSP *ad_io_dsp(ADIO *io) { return io->dsp; }
 float ad_io_peak(ADIO *io) { return atomic_load(&io->peak); }
+ADRecordingRing *ad_io_recording(ADIO *io) { return io->recording; }
 uint64_t ad_io_frames(ADIO *io) { return atomic_load(&io->frames); }
 bool ad_io_failed(ADIO *io) { return atomic_load(&io->failed); }
 
@@ -77,6 +82,8 @@ static uint32_t render_mix(ADIO *io, const AudioBufferList *input, AudioBufferLi
         if (isfinite(samples[i])) peak = fmaxf(peak, fminf(1, fabsf(samples[i])));
     }
     atomic_store(&io->peak, peak);
+    // Record the post-DSP, post-mute playback only, after explicit opt-in.
+    if (io->recording) ad_record_write(io->recording, samples, frames);
     for (UInt32 index = 1; index < output->mNumberBuffers; ++index) {
         memcpy(output->mBuffers[index].mData, first->mData, first->mDataByteSize);
     }
