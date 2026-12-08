@@ -424,7 +424,7 @@ void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames)
     uint32_t bass = atomic_load_explicit(&dsp->bassTarget, memory_order_relaxed);
     bool bassEnabled = (bass & (1u << 30)) != 0;
     double bassFrequency = bassEnabled ? (double)((bass >> 20) & 1023u) : 100;
-    double bassAlpha = 1 - exp(-2 * pi * bassFrequency / dsp->sampleRate);
+    double bassAlpha = bassEnabled ? 1 - exp(-2 * pi * bassFrequency / dsp->sampleRate) : dsp->bassAlpha;
     double bassGain = bassEnabled ? pow(10, (double)((bass >> 10) & 1023u) / 2000) - 1 : 0;
     double subGain = bassEnabled ? pow(10, (double)(bass & 1023u) / 2000) - 1 : 0;
     float target = atomic_load_explicit(&dsp->targetGain, memory_order_relaxed);
