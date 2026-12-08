@@ -222,7 +222,7 @@ struct NotchHostView: View {
         if viewModel.microphoneNoiseStatus?.capturesAudio == true { return "MIC · Noise suppression" }
         if viewModel.snapshot.mode == .bypassed { return "Bypass" }
         if viewModel.isInCallContext {
-            return viewModel.activeMeetingAppLabel ?? "In Call"
+            return viewModel.activeMeetingAppLabel ?? "Meeting Mix"
         }
         if viewModel.readiness.state == .verified, let track = media.track, track.playing { return track.title }
         switch viewModel.readiness.state {

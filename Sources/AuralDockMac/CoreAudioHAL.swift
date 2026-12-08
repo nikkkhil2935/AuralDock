@@ -236,8 +236,9 @@ final class CoreAudioHAL: AudioHardware {
             guard let pid = try? HAL.read(id, HAL.address(kAudioProcessPropertyPID), initial: Int32(0)),
                   pid > 0, pid != ProcessInfo.processInfo.processIdentifier else { return nil }
             let playing = (try? HAL.read(id, HAL.address(kAudioProcessPropertyIsRunningOutput), initial: UInt32(0))) == 1
+            let input = (try? HAL.read(id, HAL.address(kAudioProcessPropertyIsRunningInput), initial: UInt32(0))).map { $0 != 0 }
             let bundle = try? HAL.string(id, kAudioProcessPropertyBundleID)
-            return AudioProcess(id: id, pid: pid, bundleID: bundle?.isEmpty == false ? bundle : nil, isPlaying: playing)
+            return AudioProcess(id: id, pid: pid, bundleID: bundle?.isEmpty == false ? bundle : nil, isPlaying: playing, isRunningInput: input)
         }.sorted { $0.id < $1.id }
     }
 

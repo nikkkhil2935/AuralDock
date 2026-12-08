@@ -64,12 +64,15 @@ public struct AudioProcess: Identifiable, Equatable, Sendable {
     public let pid: Int32
     public let bundleID: String?
     public let isPlaying: Bool
+    /// HAL input stream activity, not proof of microphone content or a call.
+    public let isRunningInput: Bool?
 
-    public init(id: UInt32, pid: Int32, bundleID: String?, isPlaying: Bool) {
+    public init(id: UInt32, pid: Int32, bundleID: String?, isPlaying: Bool, isRunningInput: Bool? = nil) {
         self.id = id
         self.pid = pid
         self.bundleID = bundleID
         self.isPlaying = isPlaying
+        self.isRunningInput = isRunningInput
     }
 }
 

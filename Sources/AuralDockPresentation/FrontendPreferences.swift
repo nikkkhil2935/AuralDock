@@ -210,6 +210,7 @@ public struct FrontendPreferences: Codable, Equatable, Sendable {
     public var cameraPreviewOptIn: Bool = false
     public var ignoredBundleIDs: Set<String> = []
     public var extraMeetingBundleIDs: Set<String> = []
+    public var automaticMeetingDetection: Bool?
     public var shortcutBindings: [ShortcutAction: ShortcutBinding] = ShortcutBinding.defaults
     public var allowAudioControlLinks: Bool?
     public var volumeStep: VolumeStep?

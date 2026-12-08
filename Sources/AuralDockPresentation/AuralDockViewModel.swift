@@ -137,6 +137,7 @@ public final class AuralDockViewModel {
         self.runtime = runtime
         self.preferencesStore = preferencesStore
         self.clock = clock
+        runtime.backend.configureMeetingDetection(Self.meetingConfiguration(preferencesStore.preferences))
         let initial = runtime.backend.refresh(at: clock())
         self.snapshot = initial
         self.preflight = initial.preflight
@@ -169,27 +170,25 @@ public final class AuralDockViewModel {
     }
 
     public var isInCallContext: Bool {
-        if snapshot.meetingMode { return true }
-        let processes = snapshot.processes ?? []
-        return processes.contains { process in
-            process.isPlaying && AudioAppCatalog.categorize(
-                bundleID: process.bundleID,
-                extraMeetingIDs: preferences.extraMeetingBundleIDs
-            ) == .meeting
-        }
+        snapshot.meetingMode || snapshot.meetingDetection.appliesMix
     }
 
     public var activeMeetingAppLabel: String? {
-        let processes = snapshot.processes ?? []
-        if let meeting = processes.first(where: {
-            $0.isPlaying && AudioAppCatalog.categorize(
-                bundleID: $0.bundleID,
-                extraMeetingIDs: preferences.extraMeetingBundleIDs
-            ) == .meeting
-        }) {
-            return AudioAppCatalog.displayName(for: meeting.bundleID)
+        if let bundle = snapshot.meetingDetection.bundleIDs.sorted().first {
+            return AudioAppCatalog.displayName(for: bundle) + " · inferred"
         }
         return snapshot.meetingMode ? "Meeting Mix active" : nil
+    }
+
+    private static func meetingConfiguration(_ preferences: FrontendPreferences) -> MeetingDetectionConfiguration {
+        MeetingDetectionConfiguration(enabled: preferences.automaticMeetingDetection == true,
+                                      extraBundleIDs: preferences.extraMeetingBundleIDs,
+                                      ignoredBundleIDs: preferences.ignoredBundleIDs)
+    }
+
+    public func resumeAutomaticMeetingDetection() {
+        backend.resumeAutomaticMeetingDetection()
+        refreshNow()
     }
 
     public var needsOnboarding: Bool {
@@ -1151,6 +1150,7 @@ public final class AuralDockViewModel {
                     prefs.ignoredBundleIDs.insert(bundleID)
                 }
             }
+            backend.configureMeetingDetection(Self.meetingConfiguration(preferencesStore.preferences))
             refreshNow()
         }
     }
@@ -1311,7 +1311,13 @@ public final class AuralDockViewModel {
 
     public func updatePreferences(_ transform: (inout FrontendPreferences) -> Void) {
         runAction {
+            let before = Self.meetingConfiguration(preferencesStore.preferences)
             try preferencesStore.update(transform)
+            let after = Self.meetingConfiguration(preferencesStore.preferences)
+            if before != after {
+                backend.configureMeetingDetection(after)
+                refreshNow()
+            }
         }
     }
 

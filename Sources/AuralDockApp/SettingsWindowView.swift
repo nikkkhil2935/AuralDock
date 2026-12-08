@@ -440,6 +440,7 @@ struct SettingsWindowView: View {
             ContextProfileSettings(viewModel: viewModel)
             AudioDuckingSettings(viewModel: viewModel)
             AudioSleepTimerSettings(viewModel: viewModel)
+            AutomaticMeetingSettings(viewModel: viewModel)
             AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
                     Toggle("Allow Audio Control Links", isOn: Binding(

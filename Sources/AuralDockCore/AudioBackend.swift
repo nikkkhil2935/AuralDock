@@ -13,6 +13,7 @@ public struct BackendSnapshot: Sendable {
     public let issues: [Incident.Code]
     public let storageNeedsAttention: Bool
     public var sleepTimers: [String: AudioSleepTimerStatus] = [:]
+    public var meetingDetection: MeetingDetectionStatus = .off
 }
 
 public enum BackendMode: Equatable, Sendable {
@@ -75,6 +76,10 @@ public final class AudioBackend {
     private var cancelTest: (() -> Void)?
     private(set) public var mode: BackendMode = .active
     private(set) public var meetingMode = false
+    private var meetingConfiguration = MeetingDetectionConfiguration()
+    private var meetingDetector = MeetingDetector()
+    private var meetingOverride: Bool?
+    private var meetingDetectionStatus: MeetingDetectionStatus = .off
 
     public init(hardware: any AudioHardware, store: LocalStore, mixer: (any AudioMixer)? = nil,
                 sleepClock: @escaping () -> ContinuousClock.Instant = { .now }) {
@@ -207,6 +212,7 @@ public final class AudioBackend {
         }
 
         guard var current = try? hardware.inventory() else {
+            evaluateMeetingDetection(nil)
             for bundleID in armedApps { mixer?.suspend(bundleID) }
             return snapshot(nil, processes: nil, issues: [])
         }
@@ -260,6 +266,7 @@ public final class AudioBackend {
             lastVerifiedAt = date
         }
         let processes = try? hardware.processes()
+        evaluateMeetingDetection(processes)
         reconcileMixer(in: current, processes: processes, at: date)
         if !failedApps.isEmpty { issues.append(.tapError) }
         return snapshot(current, processes: processes, issues: issues, preflight: readiness)
@@ -299,6 +306,10 @@ public final class AudioBackend {
     public func emergencyBypass() throws {
         duckingState.reset()
         sleepTimerBook.reset()
+        meetingDetector.reset()
+        meetingOverride = nil
+        meetingMode = false
+        meetingDetectionStatus = .off
         mode = .bypassed
         cancelTest?()
         let micStop = Result { try hardware.stopMicrophoneNoise() }
@@ -324,7 +335,65 @@ public final class AudioBackend {
         mode = .manualHold
     }
 
-    public func setMeetingMode(_ enabled: Bool) { meetingMode = enabled }
+    /// Explicit manual toggles take precedence over automation until the user
+    /// chooses Resume Automatic or changes the automatic detection setting.
+    public func setMeetingMode(_ enabled: Bool) {
+        guard mode != .bypassed else { return }
+        meetingOverride = enabled
+        meetingMode = enabled
+        meetingDetector.reset()
+        meetingDetectionStatus = .manual(enabled)
+    }
+
+    public func configureMeetingDetection(_ configuration: MeetingDetectionConfiguration) {
+        guard configuration != meetingConfiguration else { return }
+        let wasEnabled = meetingConfiguration.enabled
+        meetingConfiguration = configuration
+        meetingDetector.reset()
+        if wasEnabled != configuration.enabled {
+            meetingOverride = nil
+        }
+        meetingMode = meetingOverride ?? false
+        meetingDetectionStatus = meetingOverride.map(MeetingDetectionStatus.manual) ?? (configuration.enabled ? .waiting : .off)
+    }
+
+    public func resumeAutomaticMeetingDetection() {
+        guard meetingConfiguration.enabled, mode != .bypassed else { return }
+        meetingOverride = nil
+        meetingDetector.reset()
+        meetingMode = false
+        meetingDetectionStatus = .waiting
+    }
+
+    private func evaluateMeetingDetection(_ processes: [AudioProcess]?) {
+        guard mode != .bypassed else {
+            meetingDetector.reset()
+            meetingDetectionStatus = .off
+            meetingMode = false
+            return
+        }
+        if let manual = meetingOverride {
+            meetingMode = manual
+            meetingDetectionStatus = .manual(manual)
+            return
+        }
+        guard meetingConfiguration.enabled, mixerAvailable else {
+            meetingDetector.reset()
+            meetingMode = false
+            meetingDetectionStatus = .off
+            return
+        }
+        if case .paused = mode {
+            // Guard pause intentionally freezes mixer changes. Restart evidence
+            // on resume rather than counting observations during the pause.
+            meetingDetector.reset()
+            meetingDetectionStatus = .suspended
+            return
+        }
+        let status = meetingDetector.evaluate(processes, configuration: meetingConfiguration, at: sleepClock())
+        meetingDetectionStatus = status
+        meetingMode = status.appliesMix
+    }
 
     public func updateSettings(_ settings: Settings) throws {
         guard settings.activeProfileID == store.settings.activeProfileID else {
@@ -839,6 +908,7 @@ public final class AudioBackend {
                                mixer: health, mode: mode, meetingMode: meetingMode, status: status,
                                lastVerifiedAt: lastVerifiedAt, issues: issues,
                                storageNeedsAttention: storageNeedsAttention,
-                               sleepTimers: sleepTimerBook.statuses(at: sleepClock()))
+                               sleepTimers: sleepTimerBook.statuses(at: sleepClock()),
+                               meetingDetection: meetingDetectionStatus)
     }
 }
