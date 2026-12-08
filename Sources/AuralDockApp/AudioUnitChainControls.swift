@@ -34,7 +34,8 @@ struct AudioUnitChainControls: View {
                     }.disabled(chain.stages.count >= 4 || catalog.isEmpty || probing)
                     if catalog.isEmpty { Text("No unambiguous registered effect found.").font(.caption) }
                 }
-                ForEach(Array(chain.stages.enumerated()), id: \.element.id) { index, stage in
+                ForEach(chain.stages) { stage in
+                    let index = chain.stages.firstIndex(where: { $0.id == stage.id }) ?? 0
                     VStack(alignment: .leading, spacing: 6) {
                         Text(catalog.first(where: { $0.id == stage.component })?.name ??
                              String(format: "AU %08X / %08X", stage.component.manufacturer, stage.component.subtype))
@@ -51,11 +52,13 @@ struct AudioUnitChainControls: View {
                             Button(role: .destructive) { var next = chain; next.stages.removeAll { $0.id == stage.id }; save(next) }
                             label: { Image(systemName: "trash") }.accessibilityLabel("Remove effect")
                         }.buttonStyle(.borderless)
-                        if let report = result?.stages.first(where: { $0.id == stage.id }) {
+                        if result?.chain.stages.first(where: { $0.id == stage.id })?.component == stage.component,
+                           let report = result?.stages.first(where: { $0.id == stage.id }) {
                             Text("Reported latency: \(report.latencySeconds*1000, specifier: "%.1f") ms")
                                 .font(.caption2)
                             ForEach(Array(report.parameters.prefix(32))) { param in
-                                let current = stage.parameters.first(where: { $0.address == param.address })?.value ?? param.value
+                                let saved = stage.parameters.first(where: { $0.address == param.address })?.value
+                                let current = saved.flatMap { param.permits($0) ? $0 : nil } ?? param.value
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("\(param.name): \(current, specifier: "%.3g")").font(.caption2)
                                     Slider(value: Binding(get: { Double(current) }, set: { value in
@@ -126,7 +129,7 @@ struct AudioUnitChainControls: View {
         Task {
             defer { probing = false }
             do {
-                let response = try await Task.detached(priority: .utility) { try AudioUnitProbeRunner.run(request) }.value
+                let response = try await AudioUnitProbeGate.shared.run(request)
                 guard chain == request else { message = "Chain changed during the probe. Retest."; return }
                 result = response
             } catch { message = error.localizedDescription }

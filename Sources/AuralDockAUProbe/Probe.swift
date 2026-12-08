@@ -73,6 +73,7 @@ struct Probe {
                     throw Failure.parameter
                 }
                 parameter.value = override.value
+                guard parameter.value.isFinite else { throw Failure.parameter }
             }
             // Only expose finite readable/writable scalar parameters. Duplicate
             // addresses are omitted rather than editing an ambiguous target.

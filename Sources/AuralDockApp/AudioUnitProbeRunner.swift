@@ -6,7 +6,7 @@ import AuralDockCore
 
 enum AudioUnitProbeRunner {
     enum Failure: LocalizedError {
-        case missing, unsigned, request, failed, timeout, invalid
+        case missing, unsigned, request, failed, timeout, invalid, busy
         var errorDescription: String? {
             switch self {
             case .missing: "The signed AU probe helper is not packaged in this build."
@@ -15,6 +15,7 @@ enum AudioUnitProbeRunner {
             case .failed: "Plugin probe failed or crashed. Live playback was not changed."
             case .timeout: "Plugin probe timed out. Live playback was not changed."
             case .invalid: "Invalid probe result. Live playback was not changed."
+            case .busy: "Another Audio Unit probe is already running."
             }
         }
     }
@@ -80,6 +81,18 @@ enum AudioUnitProbeRunner {
             } else { throw Failure.failed }
         }
         throw Failure.timeout
+    }
+}
+
+// One active probe across all view instances and profiles.
+actor AudioUnitProbeGate {
+    static let shared = AudioUnitProbeGate()
+    private var active = false
+    func run(_ chain: AudioUnitChain) async throws -> AudioUnitProbeResult {
+        guard !active else { throw AudioUnitProbeRunner.Failure.busy }
+        active = true
+        defer { active = false }
+        return try await Task.detached(priority: .utility) { try AudioUnitProbeRunner.run(chain) }.value
     }
 }
 #endif
