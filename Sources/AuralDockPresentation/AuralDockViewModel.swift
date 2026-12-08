@@ -866,6 +866,18 @@ public final class AuralDockViewModel {
         mutateActiveProfile { $0.duckingRules = rules }
     }
 
+    public func setBassEnhancement(_ bass: BassEnhancement, for bundleID: String) {
+        guard !bundleID.isEmpty, bass.isValid else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.bassEnhancement = bass
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
     public func setSpatialSimulation(_ spatial: SpatialSimulation, for bundleID: String) {
         guard !bundleID.isEmpty, spatial.isValid else {
             lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)

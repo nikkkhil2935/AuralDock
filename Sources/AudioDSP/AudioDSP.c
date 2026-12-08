@@ -27,6 +27,11 @@ struct ADDSP {
     _Atomic(uint32_t) voiceTarget;
     _Atomic(uint32_t) normalizationTarget;
     _Atomic(uint32_t) spatialTarget;
+    _Atomic(uint32_t) bassTarget;
+    double bassLow[2][2], bassSub[2][2];
+    double bassSmooth, bassAlpha, bassSubAlpha;
+    double bassAmount, subAmount;
+    double bassProtection, bassRelease;
     float spatialWidth, spatialCrossfeed, spatialAmbience;
     float spatialLow, spatialAlpha, spatialSmooth;
     float spatialDelay[4096];
@@ -57,6 +62,12 @@ ADDSP *ad_dsp_create(double sampleRate) {
     atomic_init(&dsp->voiceTarget, 0);
     atomic_init(&dsp->normalizationTarget, 0);
     atomic_init(&dsp->spatialTarget, 0);
+    atomic_init(&dsp->bassTarget, 0);
+    dsp->bassSmooth = 1 - exp(-1 / (sampleRate * 0.025));
+    dsp->bassAlpha = 1 - exp(-2 * pi * 100 / sampleRate);
+    dsp->bassSubAlpha = 1 - exp(-2 * pi * 45 / sampleRate);
+    dsp->bassProtection = 1;
+    dsp->bassRelease = 1 - exp(-1 / (sampleRate * 0.12));
     dsp->spatialWidth = 1;
     dsp->spatialAlpha = (float)(1 - exp(-2 * pi * 700 / sampleRate));
     dsp->spatialSmooth = (float)(1 - exp(-1 / (sampleRate * 0.025)));
@@ -78,7 +89,7 @@ ADDSP *ad_dsp_create(double sampleRate) {
         atomic_init(&dsp->parameters[i], value);
         dsp->current.values[i] = value;
     }
-    if (!atomic_is_lock_free(&dsp->parameters[0]) || !atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version) || !atomic_is_lock_free(&dsp->voiceTarget) || !atomic_is_lock_free(&dsp->normalizationTarget) || !atomic_is_lock_free(&dsp->spatialTarget)) {
+    if (!atomic_is_lock_free(&dsp->parameters[0]) || !atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version) || !atomic_is_lock_free(&dsp->voiceTarget) || !atomic_is_lock_free(&dsp->normalizationTarget) || !atomic_is_lock_free(&dsp->spatialTarget) || !atomic_is_lock_free(&dsp->bassTarget)) {
         free(dsp);
         return NULL;
     }
@@ -342,6 +353,59 @@ static void spatial_frame(ADDSP *dsp, float x[2], float width, float crossfeed, 
     x[1] = mid - shaped;
 }
 
+bool ad_dsp_set_bass(ADDSP *dsp, bool enabled, float frequency, float bassDB, float subDB) {
+    if (!dsp || !isfinite(frequency) || frequency < 60 || frequency > 180 ||
+        !isfinite(bassDB) || bassDB < 0 || bassDB > 9 ||
+        !isfinite(subDB) || subDB < 0 || subDB > 6) return false;
+    // Atomic snapshot: frequency in Hz, gains in hundredths of a dB.
+    uint32_t f = (uint32_t)lroundf(frequency);
+    uint32_t b = (uint32_t)lroundf(bassDB * 100);
+    uint32_t s = (uint32_t)lroundf(subDB * 100);
+    atomic_store_explicit(&dsp->bassTarget, enabled ? (1u << 30) | (f << 20) | (b << 10) | s : 0,
+                          memory_order_relaxed);
+    return true;
+}
+
+// Two independent cascaded one-pole low-pass paths. Parallel low-band boost;
+// no generated harmonics, no delay allocation, no feedback across channels.
+static void bass_frame(ADDSP *dsp, float x[2], double alpha, double amount, double sub) {
+    dsp->bassAlpha += (alpha - dsp->bassAlpha) * dsp->bassSmooth;
+    dsp->bassAmount += (amount - dsp->bassAmount) * dsp->bassSmooth;
+    dsp->subAmount += (sub - dsp->subAmount) * dsp->bassSmooth;
+    if (amount == 0 && fabs(dsp->bassAmount) < 0.00001) dsp->bassAmount = 0;
+    if (sub == 0 && fabs(dsp->subAmount) < 0.00001) dsp->subAmount = 0;
+    double added[2];
+    for (size_t ch = 0; ch < 2; ++ch) {
+        const double input = x[ch];
+        dsp->bassLow[ch][0] += (input - dsp->bassLow[ch][0]) * dsp->bassAlpha;
+        dsp->bassLow[ch][1] += (dsp->bassLow[ch][0] - dsp->bassLow[ch][1]) * dsp->bassAlpha;
+        dsp->bassSub[ch][0] += (input - dsp->bassSub[ch][0]) * dsp->bassSubAlpha;
+        dsp->bassSub[ch][1] += (dsp->bassSub[ch][0] - dsp->bassSub[ch][1]) * dsp->bassSubAlpha;
+        // Flush denormals to avoid callback CPU spikes in silence.
+        for (size_t i = 0; i < 2; ++i) {
+            if (fabs(dsp->bassLow[ch][i]) < 1e-20) dsp->bassLow[ch][i] = 0;
+            if (fabs(dsp->bassSub[ch][i]) < 1e-20) dsp->bassSub[ch][i] = 0;
+        }
+        added[ch] = dsp->bassLow[ch][1] * dsp->bassAmount + dsp->bassSub[ch][1] * dsp->subAmount;
+    }
+    if (dsp->bassAmount == 0 && dsp->subAmount == 0) {
+        dsp->bassProtection = 1;
+        return;
+    }
+    // Reduce only the enhancement when it would push an otherwise bounded
+    // sample over full scale. Linked channels preserve the stereo image.
+    double permitted = 1;
+    for (size_t ch = 0; ch < 2; ++ch) {
+        if (fabs(x[ch]) >= 1) permitted = 0;
+        else if (added[ch] > 0) permitted = fmin(permitted, (1 - x[ch]) / added[ch]);
+        else if (added[ch] < 0) permitted = fmin(permitted, (-1 - x[ch]) / added[ch]);
+    }
+    permitted = fmax(0, fmin(1, permitted));
+    if (permitted < dsp->bassProtection) dsp->bassProtection = permitted;
+    else dsp->bassProtection += (permitted - dsp->bassProtection) * dsp->bassRelease;
+    for (size_t ch = 0; ch < 2; ++ch) x[ch] = (float)(x[ch] + added[ch] * dsp->bassProtection);
+}
+
 void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames) {
     read_parameters(dsp);
     uint32_t voice = atomic_load_explicit(&dsp->voiceTarget, memory_order_relaxed);
@@ -357,6 +421,12 @@ void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames)
     if (fabsf(width - 1) < 0.0007f) width = 1;
     float crossfeed = spatialEnabled ? (float)((spatial >> 10) & 1023u) / 1000 : 0;
     float ambience = spatialEnabled ? (float)(spatial & 1023u) / 1000 : 0;
+    uint32_t bass = atomic_load_explicit(&dsp->bassTarget, memory_order_relaxed);
+    bool bassEnabled = (bass & (1u << 30)) != 0;
+    double bassFrequency = bassEnabled ? (double)((bass >> 20) & 1023u) : 100;
+    double bassAlpha = 1 - exp(-2 * pi * bassFrequency / dsp->sampleRate);
+    double bassGain = bassEnabled ? pow(10, (double)((bass >> 10) & 1023u) / 2000) - 1 : 0;
+    double subGain = bassEnabled ? pow(10, (double)(bass & 1023u) / 2000) - 1 : 0;
     float target = atomic_load_explicit(&dsp->targetGain, memory_order_relaxed);
     if (dsp->gainDestination != target) {
         dsp->gainDestination = target;
@@ -393,6 +463,7 @@ void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames)
         for (size_t channel = 0; channel < 2; ++channel) {
             stereo[channel] = isfinite(stereo[channel]) ? fminf(64, fmaxf(-64, stereo[channel])) : 0;
         }
+        bass_frame(dsp, stereo, bassAlpha, bassGain, subGain);
         if (normEnabled || dsp->normBlend != 0) normalize_frame(dsp, stereo, normEnabled, normTarget);
         stereo[0] *= dsp->gain;
         stereo[1] *= dsp->gain;

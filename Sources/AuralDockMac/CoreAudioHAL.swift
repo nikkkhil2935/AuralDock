@@ -511,6 +511,11 @@ final class AudioIO {
                                  Float(request.spatial.crossfeed), Float(request.spatial.ambience)) else {
             throw BackendError.invalidSettings
         }
+        guard request.bassEnhancement.isValid,
+              ad_dsp_set_bass(dsp, request.bassEnhancement.enabled, Float(request.bassEnhancement.frequency),
+                              Float(request.bassEnhancement.bassDB), Float(request.bassEnhancement.subDB)) else {
+            throw BackendError.invalidSettings
+        }
         ad_dsp_set_boosted_gain(dsp, Float(request.gain))
     }
 

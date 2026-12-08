@@ -26,6 +26,8 @@ bool ad_dsp_set_voice_clarity(ADDSP *dsp, uint32_t mode, float strength);
 bool ad_dsp_set_normalization(ADDSP *dsp, bool enabled, float targetDBFS);
 // Stereo simulation: width 0.5...1.8, crossfeed and ambience 0...1.
 bool ad_dsp_set_spatial(ADDSP *dsp, bool enabled, float width, float crossfeed, float ambience);
+// Independent bass and sub-bass enhancement: 0...9 dB and 0...6 dB.
+bool ad_dsp_set_bass(ADDSP *dsp, bool enabled, float frequency, float bassDB, float subDB);
 void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames);
 
 // Single producer (audio callback), single consumer (control thread).
