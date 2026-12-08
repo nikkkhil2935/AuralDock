@@ -300,6 +300,68 @@ struct AudioBackendTests {
         #expect(hardware.routes.output == "bt")
     }
 
+    @Test func automaticMeetingMixRestoresCurrentGainAndNeverArmsOrChangesRoutes() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        let store = try LocalStore()
+        var instant = ContinuousClock.now
+        let backend = AudioBackend(hardware: hardware, store: store, mixer: mixer, sleepClock: { instant })
+        let player = "example.player"
+        let call = AudioProcess(id: 43, pid: 101, bundleID: "us.zoom.xos", isPlaying: true, isRunningInput: true)
+        hardware.audioProcesses.append(call)
+        var settings = store.settings
+        settings.profiles[0].appMixes[player] = AppMix(gain: 0.8)
+        settings.profiles[0].meetingLevels[player] = 0.2
+        try backend.updateSettings(settings)
+        try backend.enableMixing(for: player)
+        backend.configureMeetingDetection(MeetingDetectionConfiguration(enabled: true))
+        #expect(backend.refresh().meetingDetection.phase == .candidate)
+        #expect(mixer.requests[player]?.gain == 0.8)
+        instant = instant.advanced(by: .seconds(2))
+        #expect(backend.refresh().meetingDetection.phase == .active)
+        #expect(mixer.requests[player]?.gain == 0.2)
+        #expect(mixer.requests["us.zoom.xos"] == nil)
+        #expect(hardware.writes.isEmpty)
+        settings.profiles[0].appMixes[player]?.gain = 0.6
+        try backend.updateSettings(settings)
+        backend.refresh()
+        #expect(mixer.requests[player]?.gain == 0.2)
+        hardware.audioProcesses.removeAll { $0.bundleID == "us.zoom.xos" }
+        instant = instant.advanced(by: .seconds(7))
+        #expect(backend.refresh().meetingDetection.phase == .ending)
+        #expect(mixer.requests[player]?.gain == 0.2)
+        instant = instant.advanced(by: .seconds(1))
+        #expect(backend.refresh().meetingDetection.phase == .waiting)
+        #expect(mixer.requests[player]?.gain == 0.6)
+        #expect(store.settings.activeProfile?.appMixes[player]?.gain == 0.6)
+        #expect(hardware.writes.isEmpty)
+    }
+
+    @Test func manualMeetingOverrideAndBypassTakePrecedence() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        var instant = ContinuousClock.now
+        let backend = AudioBackend(hardware: hardware, store: try LocalStore(), mixer: mixer, sleepClock: { instant })
+        hardware.audioProcesses.append(AudioProcess(id: 43, pid: 101, bundleID: "us.zoom.xos", isPlaying: true, isRunningInput: true))
+        #expect(backend.refresh().meetingDetection.phase == .off)
+        backend.configureMeetingDetection(MeetingDetectionConfiguration(enabled: true))
+        #expect(backend.refresh().meetingDetection.phase == .candidate)
+        backend.setMeetingMode(false)
+        instant = instant.advanced(by: .seconds(2))
+        #expect(backend.refresh().meetingDetection.phase == .manualOff)
+        #expect(!backend.meetingMode)
+        backend.resumeAutomaticMeetingDetection()
+        #expect(backend.refresh().meetingDetection.phase == .candidate)
+        instant = instant.advanced(by: .seconds(2))
+        #expect(backend.refresh().meetingDetection.phase == .active)
+        backend.setMeetingMode(true)
+        #expect(backend.refresh().meetingDetection.phase == .manualOn)
+        try backend.emergencyBypass()
+        #expect(backend.refresh().meetingDetection.phase == .off)
+        #expect(!backend.meetingMode)
+        #expect(mixer.requests.isEmpty)
+    }
+
     @Test func audioDelayRequiresArmedAppAndPreservesGainAndMute() throws {
         let hardware = TestHAL()
         let mixer = TestMixer()
