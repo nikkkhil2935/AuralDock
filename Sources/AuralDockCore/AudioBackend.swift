@@ -418,6 +418,12 @@ public final class AudioBackend {
             guard let old = before.routes[direction], old != now.routes[direction] else { continue }
             let lost = before.endpoint(old, for: direction) != nil && now.endpoint(old, for: direction) == nil
             let next = now.routes[direction]
+            if direction == .output, let restoreOutputUID, next == restoreOutputUID,
+               before.endpoint(restoreOutputUID, for: .output) == nil,
+               now.endpoint(restoreOutputUID, for: .output) != nil {
+                self.restoreOutputUID = nil
+                continue
+            }
             if direction == .output, lost || pending[.output] != nil {
                 // OS-selected routes during recovery cannot authorize an unmanaged fallback.
                 if pending[.output] == nil { pending[.output] = Recovery(expectedUID: old, direction: direction) }
@@ -453,6 +459,17 @@ public final class AudioBackend {
         let candidate = restoreOutputUID.flatMap { current.endpoint($0, for: .output)?.id } ?? preferred
         guard let candidate, candidate != current.routes.output,
               previous.endpoint(candidate, for: .output) == nil else { return }
+        if candidate != restoreOutputUID {
+            do {
+                try writeRoute(candidate, for: .output, expected: current.routes.output)
+                current = try hardware.inventory()
+            } catch {
+                if let latest = try? hardware.inventory() { current = latest }
+                mode = .manualHold
+                record(.routeConflict, .failed, .output, current, candidate, at: date)
+            }
+            return
+        }
         let decision = RecoveryDecision(code: .outputMissing, targetUID: candidate, usesFallback: false)
         let recovery = Recovery(expectedUID: candidate, direction: .output)
         if recover(recovery, decision: decision, target: candidate, current: &current, at: date) {
