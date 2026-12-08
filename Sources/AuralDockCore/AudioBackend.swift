@@ -83,6 +83,7 @@ public final class AudioBackend {
     public var recordingStatus: PlaybackRecordingStatus? { mixer?.recordingStatus }
 
     public func startRecording(for bundleID: String) throws {
+        if case .paused = mode { throw BackendError.unsupported }
         guard mode != .bypassed, armedApps.contains(bundleID),
               !failedApps.contains(bundleID), let mixer,
               mixer.health(bundleID) == .rendering else { throw BackendError.mixerDisabled }
@@ -232,7 +233,7 @@ public final class AudioBackend {
     }
 
     public func pause(until date: Date) {
-        if mode != .bypassed { mode = .paused(until: date) }
+        if mode != .bypassed { mixer?.stopRecording(); mode = .paused(until: date) }
     }
 
     private var duckingState = AudioDuckingState()

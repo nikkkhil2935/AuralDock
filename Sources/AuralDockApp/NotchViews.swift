@@ -140,9 +140,9 @@ struct NotchHostView: View {
                 onSetExpanded(!isExpanded)
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: viewModel.readiness.symbolName)
+                    Image(systemName: viewModel.recordingStatus?.state == .recording ? "record.circle.fill" : viewModel.readiness.symbolName)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(AuralTokens.color(for: viewModel.readiness.state))
+                        .foregroundStyle(viewModel.recordingStatus?.state == .recording ? Color.red : AuralTokens.color(for: viewModel.readiness.state))
                     Text(collapsedStatusLabel)
                         .font(.system(size: 11, weight: .semibold))
                         .lineLimit(1)

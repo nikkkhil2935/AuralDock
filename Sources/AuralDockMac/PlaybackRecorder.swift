@@ -14,6 +14,7 @@ final class PlaybackRecorder {
         var file: AVAudioFile?
         let buffer: AVAudioPCMBuffer
         var frames: Int64 = 0
+        let startedAt = ContinuousClock.now
     }
     private var active: Active?
     private var drainTask: Task<Void, Never>?
@@ -71,7 +72,7 @@ final class PlaybackRecorder {
             try drain()
             if let a = active, ad_record_dropped(a.ring) > 0 {
                 stop(reason: "Recording buffer overflow")
-            } else if let a = active, a.frames >= limit(a.rate) {
+            } else if let a = active, a.frames >= limit(a.rate) || a.startedAt.duration(to: .now) >= .seconds(1800) {
                 stop(reason: nil)
             }
         } catch { finish(reason: "Audio file write failed", drainRemaining: false) }
@@ -90,7 +91,9 @@ final class PlaybackRecorder {
             guard remaining > 0 else { return }
             let maxFrames = min(chunk, Int(remaining))
             a.buffer.frameLength = AVAudioFrameCount(maxFrames)
-            guard let samples = a.buffer.floatChannelData?[0] else { throw BackendError.unsupported }
+            let audioBuffer = a.buffer.mutableAudioBufferList.pointee.mBuffers
+            guard audioBuffer.mNumberChannels == 2, audioBuffer.mDataByteSize >= UInt32(maxFrames * 8),
+                  let samples = audioBuffer.mData?.assumingMemoryBound(to: Float.self) else { throw BackendError.unsupported }
             let count = ad_record_read(a.ring, samples, maxFrames)
             guard count > 0 else { return }
             a.buffer.frameLength = AVAudioFrameCount(count)
@@ -104,22 +107,22 @@ final class PlaybackRecorder {
     }
 
     private func finish(reason: String?, drainRemaining: Bool) {
-        guard let initial = active else { return }
+        guard let ring = active?.ring else { return }
         drainTask?.cancel()
         drainTask = nil
-        ad_record_stop(initial.ring)
+        ad_record_stop(ring)
         // A callback that began before stop can finish its one bounded copy.
         // Wait on the control thread only, never the real-time thread.
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(20))
-        while !ad_record_quiescent(initial.ring) && ContinuousClock.now < deadline {
+        while !ad_record_quiescent(ring) && ContinuousClock.now < deadline {
             Thread.sleep(forTimeInterval: 0.001)
         }
         var problem = reason
-        if !ad_record_quiescent(initial.ring) { problem = "Recording stopped before final buffer completed" }
+        if !ad_record_quiescent(ring) { problem = "Recording stopped before final buffer completed" }
         if drainRemaining {
             do { try drain() } catch { problem = "Audio file write failed" }
         }
-        if ad_record_dropped(initial.ring) > 0 { problem = "Recording buffer overflow" }
+        if ad_record_dropped(ring) > 0 { problem = "Recording buffer overflow" }
         guard var final = active else { return }
         // Release every AVAudioFile reference before renaming.
         final.file = nil
@@ -143,7 +146,7 @@ final class PlaybackRecorder {
         let dir = try folder().standardizedFileURL
         let candidate = url.standardizedFileURL
         let stem = candidate.deletingPathExtension().lastPathComponent.replacingOccurrences(of: ".partial", with: "")
-        guard candidate.deletingLastPathComponent() == dir, candidate.pathExtension == "caf",
+        guard candidate.deletingLastPathComponent().path == dir.path, candidate.pathExtension == "caf",
               UUID(uuidString: stem) != nil, active?.url != candidate,
               try candidate.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey]).isSymbolicLink != true,
               try candidate.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {

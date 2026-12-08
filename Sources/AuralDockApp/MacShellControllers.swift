@@ -318,6 +318,7 @@ final class StatusBarController: NSObject {
         symbol?.isTemplate = !recording
         button.image = symbol
         button.contentTintColor = recording ? .systemRed : nil
+        button.imagePosition = recording ? .imageLeading : .imageOnly
         button.title = recording ? " REC" : ""
         button.toolTip = recording ? "AuralDock — Recording application audio" : "AuralDock — \(readiness.headline)"
     }
