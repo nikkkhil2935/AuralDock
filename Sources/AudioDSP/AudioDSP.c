@@ -140,8 +140,10 @@ void ad_dsp_set_gain(ADDSP *dsp, float gain) {
 }
 
 void ad_dsp_set_boosted_gain(ADDSP *dsp, float gain) {
-    atomic_store_explicit(&dsp->targetGain, isfinite(gain) ? fminf(4, fmaxf(0, gain)) : 0,
-                          memory_order_relaxed);
+    float next = isfinite(gain) ? fminf(4, fmaxf(0, gain)) : 0;
+    float previous = atomic_exchange_explicit(&dsp->targetGain, next, memory_order_relaxed);
+    // Even a mute/unmute between callbacks must invalidate queued audio.
+    if ((previous == 0) != (next == 0)) ad_dsp_flush_delay(dsp);
 }
 
 bool ad_dsp_set_eq(ADDSP *dsp, const double gains[5], bool bypassed) {

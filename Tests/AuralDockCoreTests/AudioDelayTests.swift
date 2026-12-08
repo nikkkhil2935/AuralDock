@@ -96,6 +96,18 @@ struct AudioDelayTests {
         #expect(ad_dsp_set_delay(dsp, 0))
         #expect(silence(dsp, 30000).allSatisfy { $0 == 0 })
     }
+    @Test func muteToggleBetweenCallbacksStillFlushes() throws {
+        let dsp = try #require(ad_dsp_create(48000))
+        defer { ad_dsp_destroy(dsp) }
+        ad_dsp_set_gain(dsp, 1)
+        #expect(ad_dsp_set_delay(dsp, 100))
+        _ = silence(dsp, 7000)
+        _ = render(dsp, impulse(100))
+        ad_dsp_set_gain(dsp, 0)
+        ad_dsp_set_gain(dsp, 1)
+        #expect(silence(dsp, 10000).allSatisfy { $0 == 0 })
+    }
+
     @Test func downstreamCeilingAppliesToQueuedAudio() throws {
         let dsp = try #require(ad_dsp_create(48000))
         defer { ad_dsp_destroy(dsp) }
