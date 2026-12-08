@@ -298,6 +298,31 @@ struct AudioBackendTests {
         #expect(hardware.routes.output == "bt")
     }
 
+    @Test func spatialSimulationRequiresArmedMixerAndPreservesUserGain() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store, mixer: mixer)
+        let bundle = "example.player"
+        let spatial = SpatialPreset.cinema.configuration
+        var settings = store.settings
+        settings.profiles[0].appMixes[bundle] = AppMix(gain: 0.4, spatial: spatial)
+        try backend.updateSettings(settings)
+        backend.refresh()
+        #expect(mixer.requests[bundle] == nil)
+        try backend.enableMixing(for: bundle)
+        backend.refresh()
+        #expect(mixer.requests[bundle]?.spatial == spatial)
+        #expect(mixer.requests[bundle]?.gain == 0.4)
+        settings.profiles[0].appMixes[bundle]?.muted = true
+        try backend.updateSettings(settings)
+        backend.refresh()
+        #expect(mixer.requests[bundle]?.gain == 0)
+        #expect(mixer.requests[bundle]?.spatial == spatial)
+        try backend.emergencyBypass()
+        #expect(mixer.requests.isEmpty)
+    }
+
     @Test func normalizationReachesArmedMixerAndDoesNotChangeUserGain() throws {
         let hardware = TestHAL()
         let mixer = TestMixer()

@@ -384,6 +384,10 @@ void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames)
             }
             stereo[channel] = isfinite(processed) ? processed : 0;
         }
+        // Bound the upstream signal before warming the spatial history.
+        for (size_t channel = 0; channel < 2; ++channel) {
+            stereo[channel] = isfinite(stereo[channel]) ? fminf(64, fmaxf(-64, stereo[channel])) : 0;
+        }
         spatial_frame(dsp, stereo, width, crossfeed, ambience);
         // A corrupt upstream signal must not poison dynamics or the limiter.
         for (size_t channel = 0; channel < 2; ++channel) {
