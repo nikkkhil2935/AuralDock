@@ -298,6 +298,35 @@ struct AudioBackendTests {
         #expect(hardware.routes.output == "bt")
     }
 
+    @Test func stereoBalanceIsAppliedOnlyToArmedAppAndRetainsMute() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store, mixer: mixer)
+        let bundle = "example.player"
+        let balance = StereoBalance(left: 0.25, right: 0.8)
+        var settings = store.settings
+        settings.profiles[0].appMixes[bundle] = AppMix(gain: 0.4, stereoBalance: balance)
+        try backend.updateSettings(settings)
+        backend.refresh()
+        #expect(mixer.requests[bundle] == nil)
+        try backend.enableMixing(for: bundle)
+        backend.refresh()
+        #expect(mixer.requests[bundle]?.stereoBalance == balance)
+        #expect(mixer.requests[bundle]?.gain == 0.4)
+        settings.profiles[0].appMixes[bundle]?.muted = true
+        try backend.updateSettings(settings)
+        backend.refresh()
+        #expect(mixer.requests[bundle]?.gain == 0)
+        #expect(mixer.requests[bundle]?.stereoBalance == balance)
+        settings.profiles[0].appMixes[bundle]?.stereoBalance = StereoBalance.center
+        try backend.updateSettings(settings)
+        backend.refresh()
+        #expect(mixer.requests[bundle]?.stereoBalance == StereoBalance.center)
+        try backend.emergencyBypass()
+        #expect(mixer.requests.isEmpty)
+    }
+
     @Test func bassEnhancementRequiresArmedMixerAndPreservesMute() throws {
         let hardware = TestHAL()
         let mixer = TestMixer()
