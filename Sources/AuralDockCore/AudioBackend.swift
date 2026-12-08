@@ -87,6 +87,13 @@ public final class AudioBackend {
         guard mode != .bypassed, (0...1).contains(strength) else { throw BackendError.unsupported }
         if case .paused = mode { throw BackendError.unsupported }
         guard hardware.microphoneNoiseStatus?.capturesAudio != true else { throw BackendError.testInProgress }
+        let inventory = try hardware.inventory()
+        guard let input = inventory.endpoint(source, for: .input),
+              let output = inventory.endpoint(destination, for: .output),
+              MicrophoneNoisePolicy.allows(source: input, destination: output, routes: inventory.routes),
+              !managedOutputs.values.contains(where: { $0.contains(destination) }) else {
+            throw BackendError.privacyApprovalRequired
+        }
         try await runTest {
             try await self.hardware.startMicrophoneNoise(source: source, destination: destination, strength: strength)
         }
@@ -638,6 +645,10 @@ public final class AudioBackend {
         guard now.routes[direction] == expected else { throw BackendError.staleObservation }
         guard now.endpoint(uid, for: direction) != nil else { throw BackendError.deviceUnavailable }
         if uid != expected {
+            if direction == .output, let mic = hardware.microphoneNoiseStatus,
+               mic.capturesAudio, mic.destinationUID == uid {
+                try stopMicrophoneNoise()
+            }
             try hardware.setDefault(uid, for: direction)
             didWrite()
         }
@@ -714,6 +725,10 @@ public final class AudioBackend {
                 continue
             }
             let destinations = [uid] + extraOutputs
+            if let mic = hardware.microphoneNoiseStatus, mic.capturesAudio, destinations.contains(mic.destinationUID) {
+                // Do not share the dedicated microphone bus with managed playback.
+                try? stopMicrophoneNoise()
+            }
             if case .paused = mode {
                 if managedOutputs[bundle] != destinations { mixer.suspend(bundle) }
                 continue

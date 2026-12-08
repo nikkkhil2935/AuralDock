@@ -312,13 +312,17 @@ public final class AuralDockViewModel {
 
     public private(set) var microphoneNoiseStatus: MicrophoneNoiseStatus?
     public private(set) var isStartingMicrophoneNoise = false
+    public private(set) var microphoneNoiseStrength = 0.65
 
     public func startMicrophoneNoise(source: String, destination: String, strength: Double) async {
         guard !isStartingMicrophoneNoise, !isRunningMicTest, !isRunningToneTest else { return }
         isStartingMicrophoneNoise = true
         lastError = nil
         defer { isStartingMicrophoneNoise = false; refreshNow() }
-        do { try await backend.startMicrophoneNoise(source: source, destination: destination, strength: strength) }
+        do {
+            try await backend.startMicrophoneNoise(source: source, destination: destination, strength: strength)
+            microphoneNoiseStrength = strength
+        }
         catch { lastError = DiagnosticsCopy.message(for: error) }
     }
 
@@ -328,7 +332,10 @@ public final class AuralDockViewModel {
     }
 
     public func setMicrophoneNoiseStrength(_ value: Double) {
-        runAction { try backend.setMicrophoneNoiseStrength(value) }
+        runAction {
+            try backend.setMicrophoneNoiseStrength(value)
+            microphoneNoiseStrength = value
+        }
     }
 
     public private(set) var recordingStatus: PlaybackRecordingStatus?

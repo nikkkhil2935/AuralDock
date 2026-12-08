@@ -54,12 +54,12 @@ struct MicrophoneNoiseControls: View {
                 }
                 HStack {
                     Text("Strength").font(.caption)
-                    Slider(value: $strength, in: 0...1, step: 0.05)
-                        .onChange(of: strength) { _, next in
-                            if active { viewModel.setMicrophoneNoiseStrength(next) }
-                        }
+                    Slider(value: Binding(get: { active ? viewModel.microphoneNoiseStrength : strength }, set: { next in
+                        if active { viewModel.setMicrophoneNoiseStrength(next) }
+                        else { strength = next }
+                    }), in: 0...1, step: 0.05)
                         .accessibilityLabel("Microphone noise suppression strength")
-                    Text("\(Int((strength * 100).rounded()))%").font(.caption.monospacedDigit())
+                    Text("\(Int(((active ? viewModel.microphoneNoiseStrength : strength) * 100).rounded()))%").font(.caption.monospacedDigit())
                 }
                 if active || viewModel.isStartingMicrophoneNoise || cleanup {
                     Button(cleanup ? "Retry cleanup" : "Stop microphone processing") { viewModel.stopMicrophoneNoise() }

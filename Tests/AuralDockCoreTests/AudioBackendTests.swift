@@ -17,6 +17,8 @@ private final class TestHAL: AudioHardware {
     var unknown = false
     var mutedInput: String?
     var hardwareMuted: Set<String> = []
+    var microphoneNoiseStatus: MicrophoneNoiseStatus?
+    var microphoneNoiseStarts = 0
     var writableMicrophones: Set<String> = []
     var muteFailures: Set<String> = []
     var onMicStart: (() -> Void)?
@@ -46,6 +48,14 @@ private final class TestHAL: AudioHardware {
         if muted { hardwareMuted.insert(uid) } else { hardwareMuted.remove(uid) }
     }
 
+    func startMicrophoneNoise(source: String, destination: String, strength: Double) async throws {
+        microphoneNoiseStarts += 1
+        microphoneNoiseStatus = MicrophoneNoiseStatus(state: .active, sourceUID: source, destinationUID: destination)
+    }
+    func stopMicrophoneNoise() throws {
+        microphoneNoiseStatus = nil
+    }
+    func setMicrophoneNoiseStrength(_ strength: Double) throws {}
     func testMicrophone(_ uid: String) async throws -> Double {
         onMicStart?()
         try await Task.sleep(for: .seconds(1))
@@ -75,6 +85,24 @@ private final class TestMixer: AudioMixer {
 
 @MainActor
 struct AudioBackendTests {
+    @Test func microphoneNoiseRequiresLoopbackAndStopsOnPrivacyActions() async throws {
+        let hardware = TestHAL()
+        hardware.devices.append(Endpoint(id: "loop", name: "Loopback", transport: .virtual, inputChannels: 2, outputChannels: 2))
+        let backend = AudioBackend(hardware: hardware, store: try LocalStore())
+        do {
+            try await backend.startMicrophoneNoise(source: "usb-mic-private", destination: "speaker", strength: 0.8)
+            Issue.record("Physical speaker must not receive microphone forwarding")
+        } catch {}
+        #expect(hardware.microphoneNoiseStarts == 0)
+        try await backend.startMicrophoneNoise(source: "usb-mic-private", destination: "loop", strength: 0.8)
+        #expect(backend.microphoneNoiseStatus?.capturesAudio == true)
+        _ = try backend.muteConnectedMicrophones()
+        #expect(backend.microphoneNoiseStatus == nil)
+        try await backend.startMicrophoneNoise(source: "usb-mic-private", destination: "loop", strength: 0.5)
+        try backend.emergencyBypass()
+        #expect(backend.microphoneNoiseStatus == nil)
+    }
+
     @Test func muteAllReportsUnsupportedAndNeverUnmutes() throws {
         let hardware = TestHAL()
         hardware.writableMicrophones = ["usb-mic-private"]
