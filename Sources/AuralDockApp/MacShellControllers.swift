@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     private let batteryMonitor = AirPodsBatteryMonitor()
+    private let raycastBridge = RaycastBridge()
     private var isShuttingDown = false
     private var appliedAppearance: AppearanceChoice?
 
@@ -104,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             try viewModel.shutdown()
             batteryMonitor.stop()
+            raycastBridge.stop()
             shortcutManager.unregisterAll()
             mediaKeys.update(enabled: false)
             return .terminateNow
@@ -121,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             isShuttingDown = true
             batteryMonitor.stop()
+            raycastBridge.stop()
             shortcutManager.unregisterAll()
             mediaKeys.update(enabled: false)
             return .terminateNow
@@ -130,7 +133,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let viewModel else { return }
         for url in urls {
-            viewModel.handleDeepLink(url)
+            if url.host?.lowercased() == "raycast" {
+                raycastBridge.handle(url, model: viewModel)
+            } else { viewModel.handleDeepLink(url) }
         }
         syncPresentedSurfaces()
     }
@@ -164,6 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func syncPresentedSurfaces() {
         guard let viewModel else { return }
         batteryMonitor.update(viewModel: viewModel)
+        raycastBridge.publish(viewModel)
         mediaKeys.update(enabled: viewModel.preferences.handleMediaKeys == true)
         let appearance = viewModel.preferences.appearance ?? .system
         if appliedAppearance != appearance {
