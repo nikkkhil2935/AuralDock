@@ -50,6 +50,9 @@ public enum AirPodsBatteryParser {
                     let namedAirPods = name.range(of: "AirPods", options: .caseInsensitive) != nil
                     // Renamed Apple earbuds can be recognized by vendor and split fields.
                     guard namedAirPods || (vendor == "0x004c" && split) else { continue }
+                    // Reject explicitly non-Apple vendor IDs even when a user
+                    // has renamed another device "AirPods".
+                    if let vendor, vendor != "0x004c" { continue }
                     candidates.append(AirPodsBatteryDevice(name: name,
                         left: percent(fields["device_batteryLevelLeft"]),
                         right: percent(fields["device_batteryLevelRight"]),

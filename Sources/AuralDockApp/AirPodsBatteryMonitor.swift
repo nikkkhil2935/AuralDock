@@ -57,6 +57,7 @@ final class AirPodsBatteryMonitor {
     private var enabled = false
     private var generation = 0
     private var nextRead = ContinuousClock.now
+    private var earliestRead = ContinuousClock.now
     private var lastRoute: String?
     private var lastSuccess: ContinuousClock.Instant?
 
@@ -88,12 +89,14 @@ final class AirPodsBatteryMonitor {
 
     func refreshNow() {
         guard enabled, task == nil else { return }
-        // Manual refresh still respects a short minimum interval.
-        nextRead = min(nextRead, .now.advanced(by: .seconds(2)))
+        // Manual refresh is queued but never bypasses the minimum start interval.
+        nextRead = .now
         beginIfDue()
     }
     private func beginIfDue() {
-        guard enabled, task == nil, ContinuousClock.now >= nextRead, let model else { return }
+        guard enabled, task == nil, ContinuousClock.now >= nextRead,
+              ContinuousClock.now >= earliestRead, let model else { return }
+        earliestRead = .now.advanced(by: .seconds(5))
         let epoch = generation
         model.setAirPodsBatteryRefreshing(true)
         task = Task { [weak self, worker] in

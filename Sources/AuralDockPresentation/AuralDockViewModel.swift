@@ -96,11 +96,12 @@ public final class AuralDockViewModel {
     }
 
     public func publishAirPodsBattery(_ report: AirPodsBatteryReport?) {
-        guard preferences.airPodsBatteryEnabled == true, let report else {
+        guard preferences.airPodsBatteryEnabled == true else {
             airPodsBatteryReport = nil
             batteryWarningState = AirPodsWarningState()
             return
         }
+        guard let report else { airPodsBatteryReport = nil; return }
         airPodsBatteryReport = report
         if preferences.airPodsLowBatteryWarnings == true {
             let warnings = batteryWarningState.evaluate(report.devices)
