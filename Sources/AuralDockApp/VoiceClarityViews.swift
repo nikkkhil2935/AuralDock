@@ -95,6 +95,7 @@ struct VoiceClaritySettings: View {
                     ListeningLimitControls(viewModel: viewModel, bundleID: bundle, appName: selected.displayName)
                     AudioSleepTimerControls(viewModel: viewModel, bundleID: bundle, appName: selected.displayName)
                     AudioDelayControls(viewModel: viewModel, bundleID: bundle, appName: selected.displayName)
+                    AudioUnitChainControls(viewModel: viewModel, bundleID: bundle).id(bundle)
                     if !selected.isArmed {
                         Button("Enable mixing for \(selected.displayName)") { viewModel.enableMixing(for: bundle) }
                             .buttonStyle(.borderedProminent)

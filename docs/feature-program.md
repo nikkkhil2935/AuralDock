@@ -25,7 +25,7 @@ All features are individually scoped and integrated on a cumulative feature-bran
 | 19 | Automatic meeting detection | Source implemented (inferred) | Opt-in HAL input/output activity, debounced transitions, manual override, per-profile meeting caps and notch status; native verification pending |
 | 20 | Microphone usage indicator | Source implemented (observed input activity) | Opt-in per-process input-stream report, grouped app list, unknown states, local test/processing indicator, warnings and verified hardware mute controls; native verification pending |
 | 21 | Virtual audio devices | Partial | Separate microphone and cable HAL plug-in source, fixed 48 kHz, routing policy and deployment instructions; driver compile, signing, install and native validation pending |
-| 22 | Audio Unit plugin support | Pending | Plugin hosting, crash isolation, parameter lifecycle and latency |
+| 22 | Audio Unit plugin support | Partial | AU effect discovery, ordered saved chains, parameter overrides, isolated synthetic offline probe and reported latency; signed helper packaging, native verification and realtime hosting pending |
 | 23 | Raycast integration | Pending | Explicit user actions, documented local command interface |
 | 24 | Local MCP server for AI control | Pending | Local-only, least privilege, explicit mutating permissions and input validation |
 | 25 | Audio usage statistics | Pending | Local opt-in aggregate counters, reset and no content collection |

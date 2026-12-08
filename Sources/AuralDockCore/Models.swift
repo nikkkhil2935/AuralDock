@@ -140,10 +140,11 @@ public struct AppMix: Codable, Equatable, Sendable {
     public var monoAudio: MonoAudio?
     public var listeningLimit: ListeningLimit?
     public var audioDelay: AudioDelay?
+    public var audioUnitChain: AudioUnitChain?
 
     public init(gain: Double = 1, muted: Bool = false, outputUID: String? = nil,
                 additionalOutputUIDs: [String]? = nil, boost: GainBoost? = nil, equalizer: Equalizer? = nil,
-                loudnessCompensation: Bool? = nil, voiceClarity: VoiceClarity? = nil, normalization: VolumeNormalization? = nil, spatial: SpatialSimulation? = nil, bassEnhancement: BassEnhancement? = nil, stereoBalance: StereoBalance? = nil, monoAudio: MonoAudio? = nil, listeningLimit: ListeningLimit? = nil, audioDelay: AudioDelay? = nil) {
+                loudnessCompensation: Bool? = nil, voiceClarity: VoiceClarity? = nil, normalization: VolumeNormalization? = nil, spatial: SpatialSimulation? = nil, bassEnhancement: BassEnhancement? = nil, stereoBalance: StereoBalance? = nil, monoAudio: MonoAudio? = nil, listeningLimit: ListeningLimit? = nil, audioDelay: AudioDelay? = nil, audioUnitChain: AudioUnitChain? = nil) {
         self.gain = gain
         self.muted = muted
         self.outputUID = outputUID
@@ -159,6 +160,7 @@ public struct AppMix: Codable, Equatable, Sendable {
         self.monoAudio = monoAudio
         self.listeningLimit = listeningLimit
         self.audioDelay = audioDelay
+        self.audioUnitChain = audioUnitChain
     }
 
     public func effectiveGain(ceiling: Double, meetingLevel: Double?) -> Double {
@@ -307,7 +309,7 @@ public struct Profile: Identifiable, Codable, Equatable, Sendable {
         (inputFallbacks + outputFallbacks).allSatisfy { !$0.uid.isEmpty } &&
         (0...1).contains(managedGainCeiling) &&
         appMixes.allSatisfy { !$0.key.isEmpty && (0...1).contains($0.value.gain) &&
-            $0.value.outputUID?.isEmpty != true && ($0.value.equalizer?.isValid ?? true) && ($0.value.voiceClarity?.isValid ?? true) && ($0.value.normalization?.isValid ?? true) && ($0.value.spatial?.isValid ?? true) && ($0.value.bassEnhancement?.isValid ?? true) && ($0.value.stereoBalance?.isValid ?? true) && ($0.value.monoAudio?.isValid ?? true) && ($0.value.listeningLimit?.isValid ?? true) && ($0.value.audioDelay?.isValid ?? true) &&
+            $0.value.outputUID?.isEmpty != true && ($0.value.equalizer?.isValid ?? true) && ($0.value.voiceClarity?.isValid ?? true) && ($0.value.normalization?.isValid ?? true) && ($0.value.spatial?.isValid ?? true) && ($0.value.bassEnhancement?.isValid ?? true) && ($0.value.stereoBalance?.isValid ?? true) && ($0.value.monoAudio?.isValid ?? true) && ($0.value.listeningLimit?.isValid ?? true) && ($0.value.audioDelay?.isValid ?? true) && ($0.value.audioUnitChain?.isValid ?? true) &&
             ($0.value.additionalOutputUIDs?.count ?? 0) <= 3 &&
             Set($0.value.additionalOutputUIDs ?? []).count == ($0.value.additionalOutputUIDs?.count ?? 0) &&
             ($0.value.additionalOutputUIDs?.allSatisfy { !$0.isEmpty } ?? true) } &&

@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "AuralDockPresentation", targets: ["AuralDockPresentation"]),
         .executable(name: "auraldock-audio-check", targets: ["AudioCheck"]),
         .executable(name: "AuralDock", targets: ["AuralDockApp"]),
+        .executable(name: "auraldock-au-probe", targets: ["AuralDockAUProbe"]),
     ],
     targets: [
         .target(name: "AuralDockCore"),
@@ -17,6 +18,7 @@ let package = Package(
         .target(name: "AuralDockMac", dependencies: ["AuralDockCore", "AudioDSP"]),
         .target(name: "AuralDockPresentation", dependencies: ["AuralDockCore"]),
         .executableTarget(name: "AudioCheck", dependencies: ["AuralDockMac", "AuralDockCore"]),
+        .executableTarget(name: "AuralDockAUProbe", dependencies: ["AuralDockCore"]),
         .executableTarget(
             name: "AuralDockApp",
             dependencies: ["AuralDockCore", "AuralDockMac", "AuralDockPresentation"]

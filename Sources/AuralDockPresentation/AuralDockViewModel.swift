@@ -973,6 +973,18 @@ public final class AuralDockViewModel {
         refreshNow()
     }
 
+    public func setAudioUnitChain(_ chain: AudioUnitChain, for bundleID: String) {
+        guard !bundleID.isEmpty, chain.isValid else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.audioUnitChain = chain
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
     public func setAudioDelay(_ delay: AudioDelay, for bundleID: String) {
         guard !bundleID.isEmpty, delay.isValid else {
             lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
