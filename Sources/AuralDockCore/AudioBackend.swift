@@ -12,6 +12,7 @@ public struct BackendSnapshot: Sendable {
     public let lastVerifiedAt: Date?
     public let issues: [Incident.Code]
     public let storageNeedsAttention: Bool
+    public var sleepTimers: [String: AudioSleepTimerStatus] = [:]
 }
 
 public enum BackendMode: Equatable, Sendable {
@@ -56,6 +57,8 @@ public final class AudioBackend {
     private let hardware: any AudioHardware
     private let mixer: (any AudioMixer)?
     private var armedApps: Set<String> = []
+    private var sleepTimerBook = AudioSleepTimerBook()
+    private let sleepClock: () -> ContinuousClock.Instant
     private var failedApps: Set<String> = []
     private var managedOutputs: [String: [String]] = [:]
     private var restoreOutputUID: String?
@@ -73,13 +76,30 @@ public final class AudioBackend {
     private(set) public var mode: BackendMode = .active
     private(set) public var meetingMode = false
 
-    public init(hardware: any AudioHardware, store: LocalStore, mixer: (any AudioMixer)? = nil) {
+    public init(hardware: any AudioHardware, store: LocalStore, mixer: (any AudioMixer)? = nil,
+                sleepClock: @escaping () -> ContinuousClock.Instant = { .now }) {
         self.hardware = hardware
         self.store = store
         self.mixer = mixer
+        self.sleepClock = sleepClock
     }
 
     public var mixerAvailable: Bool { mixer != nil }
+
+    /// Timer ownership is per app, not per profile. It never edits saved gain or mute.
+    public func startSleepTimer(for bundleID: String, configuration: AudioSleepTimerConfiguration) throws {
+        guard mode != .bypassed, armedApps.contains(bundleID),
+              !failedApps.contains(bundleID), mixer?.health(bundleID) == .rendering else {
+            throw BackendError.mixerDisabled
+        }
+        if case .paused = mode { throw BackendError.unsupported }
+        guard configuration.isValid, !sleepTimerBook.contains(bundleID) else { throw BackendError.invalidSettings }
+        try sleepTimerBook.start(for: bundleID, configuration: configuration, at: sleepClock())
+    }
+
+    public func cancelSleepTimer(for bundleID: String) {
+        sleepTimerBook.cancel(for: bundleID)
+    }
     public var recordingStatus: PlaybackRecordingStatus? { mixer?.recordingStatus }
     public var microphoneNoiseStatus: MicrophoneNoiseStatus? { hardware.microphoneNoiseStatus }
 
@@ -278,6 +298,7 @@ public final class AudioBackend {
 
     public func emergencyBypass() throws {
         duckingState.reset()
+        sleepTimerBook.reset()
         mode = .bypassed
         cancelTest?()
         let micStop = Result { try hardware.stopMicrophoneNoise() }
@@ -523,6 +544,7 @@ public final class AudioBackend {
         armedApps.remove(bundleID)
         failedApps.remove(bundleID)
         managedOutputs.removeValue(forKey: bundleID)
+        sleepTimerBook.cancel(for: bundleID)
     }
 
     private func runTest<Value: Sendable>(_ operation: @escaping @MainActor () async throws -> Value) async throws -> Value {
@@ -711,6 +733,7 @@ public final class AudioBackend {
             caps = duckingState.evaluate(profileID: profile.id, rules: profile.duckingRules ?? [],
                                          playing: playing, at: date)
         }
+        let timerNow = sleepClock()
         var hardwareLevels: [String: Double] = [:]
         for bundle in armedApps.sorted() {
             guard !failedApps.contains(bundle) else {
@@ -735,8 +758,11 @@ public final class AudioBackend {
                 // Do not share the dedicated microphone bus with managed playback.
                 try? stopMicrophoneNoise()
             }
+            let timerFactor = sleepTimerBook.multiplier(for: bundle, at: timerNow)
             if case .paused = mode {
-                if managedOutputs[bundle] != destinations { mixer.suspend(bundle) }
+                // The guard pause freezes parameter edits, but a completed timer
+                // must not keep playing. Suspend the existing tap until resumed.
+                if managedOutputs[bundle] != destinations || timerFactor == 0 { mixer.suspend(bundle) }
                 continue
             }
             let matching = processes.filter { $0.bundleID == bundle }
@@ -750,7 +776,7 @@ public final class AudioBackend {
                     : profile.softwareOutputLevels?[uid] ?? 1
                 let gain = mix.effectiveGain(ceiling: profile.managedGainCeiling,
                                              meetingLevel: meetingMode ? profile.meetingLevels[bundle] : nil)
-                    * outputLevel * (caps[bundle] ?? 1)
+                    * outputLevel * (caps[bundle] ?? 1) * timerFactor
                 var equalizer = mix.equalizer ?? profile.equalizers[uid] ?? Equalizer()
                 if mix.loudnessCompensation == true {
                     let volume = hardwareLevels[uid] ?? ((try? hardware.outputControls(uid))?.volume ?? 1)
@@ -770,7 +796,7 @@ public final class AudioBackend {
                 mixer.suspend(bundle)
                 failedApps.insert(bundle)
                 // Fail open only when no mute was requested and the intended route is still the system route.
-                if !mix.muted, mix.listeningLimit?.enabled != true, mix.gain > 0, profile.managedGainCeiling > 0,
+                if !mix.muted, !sleepTimerBook.contains(bundle), mix.listeningLimit?.enabled != true, mix.gain > 0, profile.managedGainCeiling > 0,
                    profile.softwareMutedOutputs?.contains(uid) != true,
                    profile.softwareOutputLevels?[uid] != 0,
                    !meetingMode || profile.meetingLevels[bundle] != 0,
@@ -811,6 +837,7 @@ public final class AudioBackend {
                                profile: profile, processes: processes,
                                mixer: health, mode: mode, meetingMode: meetingMode, status: status,
                                lastVerifiedAt: lastVerifiedAt, issues: issues,
-                               storageNeedsAttention: storageNeedsAttention)
+                               storageNeedsAttention: storageNeedsAttention,
+                               sleepTimers: sleepTimerBook.statuses(at: sleepClock()))
     }
 }

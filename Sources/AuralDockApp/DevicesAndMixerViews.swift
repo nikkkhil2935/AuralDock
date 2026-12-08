@@ -901,6 +901,7 @@ struct MixerTabView: View {
                     StereoBalanceControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
                     MonoAudioControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
                     ListeningLimitControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
+                    AudioSleepTimerControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
                     PlaybackRecordingControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
                     if row.category != .meeting {
                         HStack {

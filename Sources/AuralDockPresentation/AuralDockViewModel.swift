@@ -289,7 +289,14 @@ public final class AuralDockViewModel {
     }
 
     private func applySnapshot(_ next: BackendSnapshot) {
+        let completed = next.sleepTimers.filter { key, status in
+            status.phase == .held && snapshot.sleepTimers[key]?.phase != .held
+        }
         snapshot = next
+        if !completed.isEmpty {
+            showToast(title: "Audio sleep timer ended",
+                      detail: "Managed app mute requested. Cancel the timer hold to restore its current volume.")
+        }
         recordingStatus = backend.recordingStatus
         microphoneNoiseStatus = backend.microphoneNoiseStatus
         updateListeningHistory(next)
@@ -894,6 +901,18 @@ public final class AuralDockViewModel {
     public func resetListeningHistory() {
         listeningHistory.reset()
         lastListeningWarning = nil
+        refreshNow()
+    }
+
+    public func startSleepTimer(for bundleID: String, configuration: AudioSleepTimerConfiguration) {
+        runAction {
+            try backend.startSleepTimer(for: bundleID, configuration: configuration)
+            refreshNow()
+        }
+    }
+
+    public func cancelSleepTimer(for bundleID: String) {
+        backend.cancelSleepTimer(for: bundleID)
         refreshNow()
     }
 
