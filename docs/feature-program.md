@@ -9,7 +9,7 @@ All features are individually scoped and integrated on a cumulative feature-bran
 | 03 | Voice isolation | Partial | Voice Clarity DSP; actual separation model and evaluation pending |
 | 04 | Smart volume normalization | Source implemented | Bounded RMS leveling; verify dynamics and mute |
 | 05 | Automatic audio ducking | Source implemented | Explicit source/target rules, attack/release hysteresis, multiplicative attenuation without editing user gains; native verification pending |
-| 06 | Context-based audio profiles | Pending | Deterministic rules, priority, conflicts, privacy-safe routes, manual override |
+| 06 | Context-based audio profiles | Source implemented | Playback, foreground, connected device and local-time rules; automatic route-stable profiles only, others require preview |
 | 07 | Universal microphone mute | Pending | Hardware-supported endpoints, no false global guarantee |
 | 08 | Audio recording per application | Pending | Explicit consent, recording indicator, local files, secure deletion and format choices |
 | 09 | Microphone noise cancellation | Pending | Local processing and virtual input with latency and privacy gates |

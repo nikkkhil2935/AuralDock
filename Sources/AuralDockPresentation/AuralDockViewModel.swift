@@ -592,6 +592,49 @@ public final class AuralDockViewModel {
 
     // MARK: - Profiles (Preview, Apply, Undo, Manage)
 
+    private var contextState = ContextProfileState()
+    public private(set) var suggestedContextProfileID: String?
+
+    public func evaluateContextProfiles(frontmostBundleID: String?) {
+        let rules = settings.contextProfileRules ?? []
+        let date = clock()
+        let playing = snapshot.processes.map { Set($0.filter(\.isPlaying).compactMap(\.bundleID)) }
+        let connected = snapshot.inventory.map { Set($0.devices.filter(\.isAlive).map(\.id)) }
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+        let minute = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+        guard snapshot.mode == .active, activePreview == nil, !isOnboardingPresented,
+              snapshot.inventory != nil else {
+            contextState.reset()
+            suggestedContextProfileID = nil
+            return
+        }
+        let observation = ContextProfileObservation(playing: playing, foreground: frontmostBundleID,
+                                                    connected: connected, localMinute: minute)
+        let decision = contextState.evaluate(rules: rules, observation: observation,
+                                             activeProfileID: settings.activeProfileID, at: date)
+        suggestedContextProfileID = decision?.profileID
+        guard let decision, decision.automatic, backend.canAutomaticallyApplyContextProfile(decision.profileID) else { return }
+        // Mark consumed before refresh so an observation cannot recursively reapply.
+        contextState.consume(decision.id)
+        runAction {
+            try backend.applyContextProfile(decision.profileID, at: date)
+            suggestedContextProfileID = nil
+            canUndoProfile = true
+            refreshNow()
+            showToast(title: "Context profile switched", detail: "Audio route unchanged.", allowsProfileUndo: true)
+        }
+    }
+
+    public func setContextProfileRules(_ rules: [ContextProfileRule]) {
+        guard rules.count <= 64, rules.allSatisfy(\.isValid) else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        contextState.reset()
+        suggestedContextProfileID = nil
+        mutateSettings { $0.contextProfileRules = rules }
+    }
+
     public func previewProfile(_ id: String) {
         runAction {
             let preview = try backend.previewProfile(id, at: clock())
@@ -653,6 +696,7 @@ public final class AuralDockViewModel {
         }
         mutateSettings { next in
             next.profiles.removeAll { $0.id == id }
+            next.contextProfileRules?.removeAll { $0.profileID == id }
         }
     }
 

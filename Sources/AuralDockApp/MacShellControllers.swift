@@ -164,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .dark: NSAppearance(named: .darkAqua)
             }
         }
+        viewModel.evaluateContextProfiles(frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         statusBarController?.updateAppearance()
         notchPanelController?.syncVisibility()
         hudController?.syncHUD()

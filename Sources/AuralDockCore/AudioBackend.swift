@@ -237,6 +237,26 @@ public final class AudioBackend {
         undo = nil
     }
 
+    /// Automatic switches never change routes or route policy. Changes with a
+    /// privacy or routing consequence require the normal user-confirmed preview.
+    public func canAutomaticallyApplyContextProfile(_ id: String) -> Bool {
+        guard mode == .active, let target = store.settings.profiles.first(where: { $0.id == id }),
+              let inventory = try? hardware.inventory(),
+              target.inputUID == nil || target.inputUID == inventory.routes.input,
+              target.outputUID == nil || target.outputUID == inventory.routes.output else { return false }
+        return ContextProfilePolicy.routePolicyMatches(profile, target)
+    }
+
+    public func applyContextProfile(_ id: String, at date: Date = .now) throws {
+        guard canAutomaticallyApplyContextProfile(id) else { throw BackendError.privacyApprovalRequired }
+        let candidate = try previewProfile(id, at: date)
+        guard candidate.changes.isEmpty, candidate.unavailableDirections.isEmpty else {
+            preview = nil
+            throw BackendError.privacyApprovalRequired
+        }
+        try applyProfile(candidate.id, at: date)
+    }
+
     public func previewProfile(_ id: String, at date: Date = .now) throws -> ProfilePreview {
         guard let profile = store.settings.profiles.first(where: { $0.id == id }) else {
             throw BackendError.invalidSettings
