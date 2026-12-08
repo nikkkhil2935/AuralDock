@@ -151,6 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = viewModel.recordingStatus
             _ = viewModel.microphoneNoiseStatus
             _ = viewModel.isStartingMicrophoneNoise
+            _ = viewModel.showMicrophoneActivity
+            _ = viewModel.localMicrophoneActive
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.syncPresentedSurfaces()
@@ -320,10 +322,10 @@ final class StatusBarController: NSObject {
         let shownName = Date.now < showOutputUntil
             ? output?.transport.symbolName(for: .output) ?? symbolName : symbolName
         let recording = viewModel.recordingStatus?.state == .recording
-        let mic = viewModel.microphoneNoiseStatus?.capturesAudio == true
+        let mic = viewModel.showMicrophoneActivity
         let title = recording && mic ? " REC · MIC" : recording ? " REC" : mic ? " MIC" : ""
-        let description = recording && mic ? "Recording playback and processing microphone" :
-            recording ? "Recording application audio" : mic ? "Processing microphone" : readiness.headline
+        let description = recording && mic ? "Recording playback; audio input activity" :
+            recording ? "Recording application audio" : mic ? "Audio input activity detected" : readiness.headline
         let symbol = NSImage(systemSymbolName: recording ? "record.circle.fill" : mic ? "mic.fill" : shownName,
                              accessibilityDescription: description)
         symbol?.isTemplate = true
@@ -479,7 +481,7 @@ final class NotchPanelController: NSObject {
             && viewModel.readiness.state == .verified
             && !viewModel.isInCallContext
             && viewModel.recordingStatus?.state != .recording
-            && viewModel.microphoneNoiseStatus?.capturesAudio != true
+            && !viewModel.showMicrophoneActivity
             && !(viewModel.snapshot.processes ?? []).contains(where: { $0.isPlaying })
         if shouldHideIdle {
             hoverTask?.cancel()

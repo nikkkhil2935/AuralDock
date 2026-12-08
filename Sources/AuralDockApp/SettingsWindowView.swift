@@ -657,6 +657,7 @@ struct SettingsWindowView: View {
 
     private var privacySection: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
+            MicrophoneActivityCard(viewModel: viewModel)
             AuralSurfaceCard {
                 RecordingLibraryControls(viewModel: viewModel)
             }

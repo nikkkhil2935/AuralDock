@@ -80,6 +80,32 @@ public final class AuralDockViewModel {
     public private(set) var previewExpiresAt: Date?
     public private(set) var canUndoProfile: Bool = false
 
+    private var microphoneActivityWarningState = MicrophoneActivityWarningState()
+    public var microphoneActivity: MicrophoneActivityReport {
+        MicrophoneActivityReport(processes: snapshot.processes)
+    }
+    public var localMicrophoneActive: Bool {
+        isRunningMicTest || microphoneNoiseStatus?.capturesAudio == true
+    }
+    public var showMicrophoneActivity: Bool {
+        localMicrophoneActive || (preferences.microphoneActivityIndicator == true && !microphoneActivity.active.isEmpty)
+    }
+    private func updateMicrophoneActivityWarnings() {
+        guard preferences.microphoneActivityIndicator == true,
+              preferences.microphoneActivityWarnings == true, !preferences.quietNotifications else {
+            microphoneActivityWarningState.reset()
+            return
+        }
+        let report = microphoneActivity
+        let newlyActive = microphoneActivityWarningState.observe(report, at: .now)
+        guard !newlyActive.isEmpty else { return }
+        let names = newlyActive.prefix(3).map { item in
+            item.bundleID.map { AudioAppCatalog.displayName(for: $0) } ?? "Unknown audio process"
+        }
+        showToast(title: "Audio input activity detected",
+                  detail: names.joined(separator: ", ") + (newlyActive.count > 3 ? " and others" : "") + " · not proof of recording.")
+    }
+
     public private(set) var isRunningMicTest: Bool = false
     public private(set) var isRunningToneTest: Bool = false
     public private(set) var micTestPeak: Double?
@@ -329,6 +355,7 @@ public final class AuralDockViewModel {
         }
         recordingStatus = backend.recordingStatus
         microphoneNoiseStatus = backend.microphoneNoiseStatus
+        updateMicrophoneActivityWarnings()
         updateListeningHistory(next)
         preflight = next.preflight
         incidents = backend.store.incidents(at: clock()).reversed()
@@ -667,7 +694,7 @@ public final class AuralDockViewModel {
         }
         isRunningMicTest = true
         lastError = nil
-        defer { isRunningMicTest = false }
+        defer { isRunningMicTest = false; refreshNow() }
         do {
             let peak = try await backend.runMicrophoneTest(on: uid)
             micTestPeak = min(1, max(0, peak))

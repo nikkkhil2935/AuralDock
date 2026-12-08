@@ -61,6 +61,9 @@ struct NotchHostView: View {
                                                output: sampledOutputUID == viewModel.currentOutputEndpoint?.id ? output : nil,
                                                micMuted: sampledInputUID == viewModel.currentInputEndpoint?.id ? micMuted : nil,
                                                onOpenSettings: { onOpenSettings(.notch) })
+                                if viewModel.showMicrophoneActivity {
+                                    MicrophoneActivitySummary(viewModel: viewModel).padding(.horizontal, 14).padding(.vertical, 4)
+                                }
                                 if viewModel.preferences.airPodsBatteryEnabled == true, let device = viewModel.activeAirPodsBattery {
                                     AirPodsBatteryRow(device: device).padding(.horizontal, 14).padding(.vertical, 4)
                                 }
@@ -146,9 +149,9 @@ struct NotchHostView: View {
                 onSetExpanded(!isExpanded)
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: viewModel.recordingStatus?.state == .recording ? "record.circle.fill" : viewModel.readiness.symbolName)
+                    Image(systemName: viewModel.recordingStatus?.state == .recording ? "record.circle.fill" : viewModel.showMicrophoneActivity ? "mic.fill" : viewModel.readiness.symbolName)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(viewModel.recordingStatus?.state == .recording ? Color.red : AuralTokens.color(for: viewModel.readiness.state))
+                        .foregroundStyle(viewModel.recordingStatus?.state == .recording ? Color.red : viewModel.showMicrophoneActivity ? Color.orange : AuralTokens.color(for: viewModel.readiness.state))
                     Text(collapsedStatusLabel)
                         .font(.system(size: 11, weight: .semibold))
                         .lineLimit(1)
@@ -217,9 +220,11 @@ struct NotchHostView: View {
     }
 
     private var collapsedStatusLabel: String {
-        if viewModel.recordingStatus?.state == .recording && viewModel.microphoneNoiseStatus?.capturesAudio == true { return "REC · MIC" }
+        if viewModel.recordingStatus?.state == .recording && viewModel.showMicrophoneActivity { return "REC · MIC" }
         if viewModel.recordingStatus?.state == .recording { return "REC · Audio recording" }
         if viewModel.microphoneNoiseStatus?.capturesAudio == true { return "MIC · Noise suppression" }
+        if viewModel.isRunningMicTest { return "MIC · Input test" }
+        if viewModel.showMicrophoneActivity { return "MIC · Input active" }
         if viewModel.snapshot.mode == .bypassed { return "Bypass" }
         if viewModel.isInCallContext {
             return viewModel.activeMeetingAppLabel ?? "Meeting Mix"

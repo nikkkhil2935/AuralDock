@@ -13,6 +13,7 @@ struct DevicesTabView: View {
     var body: some View {
         VStack(spacing: AuralTokens.spacingM) {
             MicrophoneMuteCard(viewModel: viewModel)
+            MicrophoneActivityCard(viewModel: viewModel)
             MicrophoneNoiseControls(viewModel: viewModel)
             AirPodsBatteryCard(viewModel: viewModel)
             HStack(spacing: 6) {

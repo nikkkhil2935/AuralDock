@@ -23,7 +23,7 @@ All features are individually scoped and integrated on a cumulative feature-bran
 | 17 | Audio delay and lip-sync correction | Source implemented | Per-app positive delay 0–1000 ms, bounded buffer, requested delay reporting, presets and flush on mute/pause; native verification pending |
 | 18 | AirPods battery indicator | Source implemented (best effort) | Connected-device system profiler reporting, separate components, unavailable fields, opt-in warnings and notch; native verification pending |
 | 19 | Automatic meeting detection | Source implemented (inferred) | Opt-in HAL input/output activity, debounced transitions, manual override, per-profile meeting caps and notch status; native verification pending |
-| 20 | Microphone usage indicator | Partial | Hardware mute and explicit local test only; system-wide detection capability evaluation pending |
+| 20 | Microphone usage indicator | Source implemented (observed input activity) | Opt-in per-process input-stream report, grouped app list, unknown states, local test/processing indicator, warnings and verified hardware mute controls; native verification pending |
 | 21 | Virtual audio devices | Pending | Supported audio driver, signing, install/uninstall and feedback prevention |
 | 22 | Audio Unit plugin support | Pending | Plugin hosting, crash isolation, parameter lifecycle and latency |
 | 23 | Raycast integration | Pending | Explicit user actions, documented local command interface |
