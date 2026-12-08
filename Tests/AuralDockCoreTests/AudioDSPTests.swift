@@ -3,6 +3,16 @@ import Foundation
 import Testing
 
 struct AudioDSPTests {
+    @Test func explicitBoostLimitsPeaksAndPreservesStereoBalance() throws {
+        let dsp = try #require(ad_dsp_create(48_000))
+        defer { ad_dsp_destroy(dsp) }
+        ad_dsp_set_boosted_gain(dsp, 4)
+        let input: [Float] = Array(repeating: [0.5, 0.125], count: 3_000).flatMap { $0 }
+        var output = input
+        ad_dsp_render(dsp, input, &output, 3_000)
+        #expect(abs(output[4_000] - 1) < 0.001)
+        #expect(abs(output[4_001] - 0.25) < 0.001)
+    }
     @Test func gainRampsAndNeverBoosts() throws {
         let dsp = try #require(ad_dsp_create(48_000))
         defer { ad_dsp_destroy(dsp) }

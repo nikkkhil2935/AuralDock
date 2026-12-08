@@ -75,6 +75,41 @@ struct SettingsWindowView: View {
     private var generalSection: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
             AuralSurfaceCard {
+                VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
+                    Picker("Theme", selection: Binding(
+                        get: { viewModel.preferences.appearance ?? .system },
+                        set: { choice in viewModel.updatePreferences { $0.appearance = choice } }
+                    )) {
+                        ForEach(AppearanceChoice.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                    }
+                    Picker("Popup Size", selection: Binding(
+                        get: { viewModel.preferences.popupDensity ?? .comfortable },
+                        set: { choice in viewModel.updatePreferences { $0.popupDensity = choice } }
+                    )) {
+                        ForEach(PopupDensity.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                    }
+                    Picker("Menu Bar Icon", selection: Binding(
+                        get: { viewModel.preferences.statusIcon ?? .automatic },
+                        set: { choice in viewModel.updatePreferences { $0.statusIcon = choice } }
+                    )) {
+                        ForEach(StatusIconChoice.allCases, id: \.self) {
+                            Text($0 == .automatic ? "Default" : $0.rawValue.capitalized).tag($0)
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Image(systemName: "speaker.wave.2")
+                        Capsule().fill(Color.accentColor).frame(width: 68, height: 4)
+                        Text("65%").monospacedDigit()
+                    }
+                    .font(.caption)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, (viewModel.preferences.popupDensity == .compact ? 5 :
+                                            viewModel.preferences.popupDensity == .spacious ? 13 : 9))
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    .accessibilityLabel("Popup density preview")
+                }
+            }
+            AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingM) {
                     Toggle("Launch AuralDock at login", isOn: Binding(
                         get: { launchAtLoginEnabled },
@@ -137,6 +172,24 @@ struct SettingsWindowView: View {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingM) {
                     Text("Active Profile Routing Policy (\(viewModel.snapshot.profile.name))")
                         .font(.system(size: 13, weight: .semibold))
+                    Toggle("Prefer ranked outputs on connect", isOn: Binding(
+                        get: { viewModel.snapshot.profile.automaticallyPreferOutputs == true },
+                        set: { viewModel.toggleAutomaticOutputPriority($0) }
+                    ))
+                    DisclosureGroup("Show or hide devices") {
+                        ForEach(viewModel.snapshot.inventory?.devices ?? []) { device in
+                            Toggle(device.name, isOn: Binding(
+                                get: { !(viewModel.preferences.hiddenDevices ?? []).contains(device.id) },
+                                set: { visible in
+                                    viewModel.updatePreferences { preferences in
+                                        var hidden = preferences.hiddenDevices ?? []
+                                        if visible { hidden.remove(device.id) } else { hidden.insert(device.id) }
+                                        preferences.hiddenDevices = hidden
+                                    }
+                                }
+                            ))
+                        }
+                    }
 
                     Picker("Preferred Input", selection: Binding(
                         get: { viewModel.snapshot.profile.inputUID ?? "" },
@@ -221,6 +274,34 @@ struct SettingsWindowView: View {
                     }
                     .menuStyle(.borderedButton)
                     .controlSize(.small)
+                }
+            }
+
+            AuralSurfaceCard {
+                VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
+                    Text("System Alert Volume")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("Adjust macOS notification and sound effects volume independently of main output.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Slider(
+                            value: Binding(
+                                get: { viewModel.alertVolume ?? 0.75 },
+                                set: { viewModel.setAlertVolume($0) }
+                            ),
+                            in: 0...1
+                        )
+                        .controlSize(.small)
+                        .modifier(ScrollAdjustment(enabled: true) { delta in
+                            viewModel.adjustAlertVolume(delta)
+                        })
+                        .accessibilityLabel("macOS alert volume")
+                        Text("\(Int(((viewModel.alertVolume ?? 0.75) * 100).rounded()))%")
+                            .font(.system(size: 11))
+                            .monospacedDigit()
+                            .frame(width: 38, alignment: .trailing)
+                    }
                 }
             }
         }
@@ -342,7 +423,7 @@ struct SettingsWindowView: View {
                 }
             } else {
                 AuralSurfaceCard {
-                    Text("Connect an output device to configure its 5-band equalizer.")
+                    Text("Connect an output device to configure its 10-band equalizer.")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
@@ -378,6 +459,27 @@ struct SettingsWindowView: View {
                         .controlSize(.small)
                     }
 
+                    Picker("Volume Step", selection: Binding(
+                        get: { viewModel.preferences.volumeStep ?? .normal },
+                        set: { step in viewModel.updatePreferences { $0.volumeStep = step } }
+                    )) {
+                        ForEach(VolumeStep.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    Toggle("Use F10–F12 for output volume", isOn: Binding(
+                        get: { viewModel.preferences.handleMediaKeys == true },
+                        set: { enabled in viewModel.updatePreferences { $0.handleMediaKeys = enabled } }
+                    ))
+                    if viewModel.preferences.handleMediaKeys == true {
+                        Text("Allow AuralDock in System Settings → Privacy & Security → Accessibility.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Picker("Volume HUD", selection: Binding(
+                        get: { viewModel.preferences.volumeHUDStyle ?? .tahoe },
+                        set: { style in viewModel.updatePreferences { $0.volumeHUDStyle = style } }
+                    )) {
+                        ForEach(VolumeHUDStyle.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                    }
                     ForEach(viewModel.availableShortcutActions) { action in
                         let binding = viewModel.preferences.shortcutBindings[action] ?? ShortcutBinding.defaults[action]!
                         let hasConflict = conflicts.contains(action)
@@ -538,8 +640,8 @@ struct SettingsWindowView: View {
                         .font(.system(size: 12))
                     if viewModel.mixerAvailable {
                         Text("• Audio Capture permission applies when you enable mixing for an app.")
+                            .font(.system(size: 12))
                     }
-                        .font(.system(size: 12))
 
                     HStack {
                         Button("Microphone Privacy") { SystemSettingsOpener.openMicrophonePrivacy() }

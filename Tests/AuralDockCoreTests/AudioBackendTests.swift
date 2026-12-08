@@ -116,6 +116,39 @@ struct AudioBackendTests {
         #expect(backend.refresh().mode == .bypassed)
     }
 
+    @Test func explicitAdditionalOutputsSuspendAndRestoreAfterDisconnect() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store, mixer: mixer)
+        let wired = try #require(hardware.devices.first { $0.id == "wired" })
+        var settings = store.settings
+        settings.profiles[0].appMixes["example.player"] = AppMix(additionalOutputUIDs: ["wired"], boost: .double)
+        try backend.updateSettings(settings)
+        try backend.enableMixing(for: "example.player")
+        backend.refresh()
+        #expect(mixer.requests["example.player"]?.additionalOutputUIDs == ["wired"])
+        #expect(mixer.requests["example.player"]?.gain == 2)
+        hardware.devices.removeAll { $0.id == "wired" }
+        #expect(backend.refresh().mixer["example.player"] == .paused)
+        hardware.devices.append(wired)
+        #expect(backend.refresh().mixer["example.player"] == .rendering)
+        #expect(mixer.requests["example.player"]?.additionalOutputUIDs == ["wired"])
+    }
+
+    @Test func autoEQImportPreservesShelfGainAndPreamp() throws {
+        let eq = try HeadphoneCorrection.parseParametricEQ("""
+        Preamp: -5.1 dB
+        Filter 1: ON LSC Fc 105 Hz Gain 2.7 dB Q 0.7
+        Filter 2: OFF PK Fc 982 Hz Gain -2.3 dB Q 1.2
+        Filter 3: ON PK Fc 3800 Hz Gain -4.0 dB Q 2.1
+        """)
+        #expect(eq.isValid)
+        #expect(eq.preamp == -5.1)
+        #expect(eq.filters.map(\.kind) == [.lowShelf, .peak])
+        #expect(eq.graphicGains.count == 10)
+    }
+
     @Test func bluetoothTakeoverRestoresPreferredButHonorsManualSwitch() throws {
         let hardware = TestHAL()
         let bluetooth = try #require(hardware.devices.first { $0.id == "bt" })

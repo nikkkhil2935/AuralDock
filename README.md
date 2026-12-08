@@ -15,7 +15,7 @@ Use **Setup & Tour** to choose a preferred microphone and approve fallback outpu
 ## Architecture
 
 - **AuralDockCore** contains route policy, preferred-input recovery, approved output fallbacks, profile preview and undo, manual meeting mix, preflight results, and local incident storage.
-- **AuralDockMac** connects the core to Core Audio for device and playback-process discovery, default-device selection, supported output controls, and explicit microphone and tone tests. Its experimental mixer uses private Core Audio process taps and a C DSP stage for gain, mute, and five-band output EQ.
+- **AuralDockMac** connects the core to Core Audio for device and playback-process discovery, default-device selection, supported output controls, and explicit microphone and tone tests. Its opt-in per-app mixer uses private Core Audio process taps and a C DSP stage for gain, limiting, mute, and ten-band EQ.
 - **AuralDockPresentation** implements the observable view model, Call Ready evaluation, plain-language diagnostics copy, EQ presets, `auraldock://` deep link parser, and fixture hardware/mixer doubles for previews and unit tests.
 - **AuralDockApp** (`AuralDock` product) provides the native menu-bar popover, notch panel (`NSPanel` with `NSScreen.safeAreaInsets` awareness), transient HUD, 4-step onboarding, 10-section settings window, and global shortcuts. It uses Liquid Glass on macOS Tahoe and newer and standard system materials on older supported versions.
 - **auraldock-audio-check** lets you check devices and run explicit hardware tests directly from the terminal.
@@ -33,5 +33,6 @@ swift run auraldock-audio-check inventory
 The core and DSP tests also run on Linux with Swift 6.2 or newer. Native compilation uses Xcode 27 on macOS, and final audio verification requires physical Apple silicon hardware.
 
 - [Frontend handoff and API](docs/frontend-handoff.md)
+- [Standard build feature baseline](docs/feature-baseline.md)
 - [Signing and packaging for distribution](docs/distribution.md)
 - [Hardware checks and release gates](docs/hardware-validation.md)

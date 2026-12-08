@@ -10,6 +10,11 @@ public protocol AudioHardware: AnyObject {
     func setOutputVolume(_ value: Double, on uid: String) throws -> OutputControls
     func setOutputBalance(_ value: Double, on uid: String) throws -> OutputControls
     func setOutputMute(_ muted: Bool, on uid: String) throws -> OutputControls
+    func inspectDevice(_ uid: String, direction: Direction) throws -> DeviceInspection
+    func setSampleRate(_ rate: Double, on uid: String, direction: Direction) throws -> DeviceInspection
+    func setInputGain(_ gain: Double, on uid: String) throws -> DeviceInspection
+    func alertVolume() -> Double?
+    func setAlertVolume(_ value: Double) throws -> Double
     /// Returns a hardware mute observation when the endpoint exposes one.
     func inputIsMuted(_ uid: String) -> Bool?
     var microphonePermission: MicrophonePermission { get }
@@ -30,15 +35,42 @@ public extension AudioHardware {
         throw BackendError.unsupported
     }
     var microphonePermission: MicrophonePermission { .unavailable }
+    func inspectDevice(_ uid: String, direction: Direction) throws -> DeviceInspection { throw BackendError.unsupported }
+    func setSampleRate(_ rate: Double, on uid: String, direction: Direction) throws -> DeviceInspection {
+        throw BackendError.unsupported
+    }
+    func setInputGain(_ gain: Double, on uid: String) throws -> DeviceInspection { throw BackendError.unsupported }
+    func alertVolume() -> Double? { nil }
+    func setAlertVolume(_ value: Double) throws -> Double { throw BackendError.unsupported }
     func inputIsMuted(_ uid: String) -> Bool? { nil }
     func testMicrophone(_ uid: String) async throws -> Double { throw BackendError.unsupported }
     func playTestTone(_ uid: String) async throws { throw BackendError.unsupported }
+}
+
+public struct DeviceInspection: Equatable, Sendable {
+    public let sampleRate: Double?
+    public let supportedRates: [Double]
+    public let canSetSampleRate: Bool
+    public let hogPID: Int32?
+    public let inputGain: Double?
+    public let canSetInputGain: Bool
+
+    public init(sampleRate: Double?, supportedRates: [Double], canSetSampleRate: Bool,
+                hogPID: Int32?, inputGain: Double?, canSetInputGain: Bool) {
+        self.sampleRate = sampleRate
+        self.supportedRates = supportedRates
+        self.canSetSampleRate = canSetSampleRate
+        self.hogPID = hogPID
+        self.inputGain = inputGain
+        self.canSetInputGain = canSetInputGain
+    }
 }
 
 public struct MixerRequest: Equatable, Sendable {
     public let bundleID: String
     public let processes: [AudioProcess]
     public let outputUID: String
+    public let additionalOutputUIDs: [String]
     public let gain: Double
     public let equalizer: Equalizer
 }

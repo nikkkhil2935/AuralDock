@@ -5,13 +5,19 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      build_runner:
+        description: macOS build runner
+        type: choice
+        default: xcode-27
+        options: [xcode-27, macos-26]
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: ${{ inputs.build_runner || 'xcode-27' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1

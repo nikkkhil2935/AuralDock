@@ -17,7 +17,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hudController: TransientHUDController?
     private var windowCoordinator: WindowCoordinator?
     private let shortcutManager = GlobalShortcutManager()
+    private lazy var mediaKeys = MediaKeyController { [weak self] key in
+        guard let model = self?.viewModel else { return false }
+        switch key {
+        case .up: return model.adjustDefaultOutputVolume(1)
+        case .down: return model.adjustDefaultOutputVolume(-1)
+        case .mute: return model.toggleDefaultOutputMute()
+        }
+    }
     private var isShuttingDown = false
+    private var appliedAppearance: AppearanceChoice?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -32,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .appendingPathComponent("AuralDock", isDirectory: true)
             .appendingPathComponent("preferences.json")
 
-            let runtime = try MacAudioRuntime()
+            let runtime = try MacAudioRuntime(allowExperimentalMixer: true)
             let preferencesStore = PreferencesStore(file: prefsURL)
             let model = AuralDockViewModel(runtime: runtime, preferencesStore: preferencesStore)
             model.onSystemPrivacyRequested = {
@@ -92,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             try viewModel.shutdown()
             shortcutManager.unregisterAll()
+            mediaKeys.update(enabled: false)
             return .terminateNow
         } catch {
             isShuttingDown = false
@@ -107,6 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             isShuttingDown = true
             shortcutManager.unregisterAll()
+            mediaKeys.update(enabled: false)
             return .terminateNow
         }
     }
@@ -141,6 +152,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func syncPresentedSurfaces() {
         guard let viewModel else { return }
+        mediaKeys.update(enabled: viewModel.preferences.handleMediaKeys == true)
+        let appearance = viewModel.preferences.appearance ?? .system
+        if appliedAppearance != appearance {
+            appliedAppearance = appearance
+            NSApp.appearance = switch appearance {
+            case .system: nil
+            case .light: NSAppearance(named: .aqua)
+            case .dark: NSAppearance(named: .darkAqua)
+            }
+        }
         statusBarController?.updateAppearance()
         notchPanelController?.syncVisibility()
         hudController?.syncHUD()
@@ -160,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func registerShortcuts() {
         guard let viewModel else { return }
-        let bindings = viewModel.preferences.shortcutBindings.filter {
+        let bindings = ShortcutBinding.defaults.merging(viewModel.preferences.shortcutBindings) { _, stored in stored }.filter {
             viewModel.availableShortcutActions.contains($0.key)
         }
         shortcutManager.register(bindings: bindings) { [weak self] action in
@@ -193,6 +214,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             viewModel.setMeetingMode(!viewModel.snapshot.meetingMode)
         case .toggleInputGuard:
             viewModel.setInputGuardEnabled(!viewModel.snapshot.profile.guardInput)
+        case .appVolumeUp, .appVolumeDown, .appMute:
+            viewModel.handleAppHotkey(action,
+                                      frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         }
     }
 
@@ -218,6 +242,8 @@ final class StatusBarController: NSObject {
     private let popover: NSPopover
     private let onOpenSettings: (SettingsSection) -> Void
     private let onQuit: () -> Void
+    private var lastOutputUID: String?
+    private var showOutputUntil = Date.distantPast
 
     init(
         viewModel: AuralDockViewModel,
@@ -259,7 +285,28 @@ final class StatusBarController: NSObject {
     func updateAppearance() {
         guard let button = statusItem.button else { return }
         let readiness = viewModel.readiness
-        let symbol = NSImage(systemSymbolName: readiness.symbolName, accessibilityDescription: readiness.headline)
+        let output = viewModel.currentOutputEndpoint
+        if let lastOutputUID, let output, lastOutputUID != output.id {
+            showOutputUntil = .now.addingTimeInterval(0.8)
+        }
+        lastOutputUID = output?.id
+        let symbolName: String
+        switch viewModel.preferences.statusIcon ?? .automatic {
+        case .automatic: symbolName = readiness.symbolName
+        case .waveform: symbolName = "waveform"
+        case .equalizer: symbolName = "slider.horizontal.3"
+        case .speaker:
+            let uid = viewModel.snapshot.inventory?.routes.output
+            let controls = uid.flatMap { try? viewModel.backend.outputControls(on: $0) }
+            if controls?.muted == true || controls?.volume == 0 { symbolName = "speaker.slash.fill" }
+            else if let volume = controls?.volume {
+                symbolName = volume < 0.33 ? "speaker.wave.1.fill"
+                    : volume < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
+            } else { symbolName = "speaker.fill" }
+        }
+        let shownName = Date.now < showOutputUntil
+            ? output?.transport.symbolName(for: .output) ?? symbolName : symbolName
+        let symbol = NSImage(systemSymbolName: shownName, accessibilityDescription: readiness.headline)
         symbol?.isTemplate = true
         button.image = symbol
         button.toolTip = "AuralDock — \(readiness.headline)"
@@ -524,9 +571,15 @@ final class TransientHUDController {
         hudPanel.level = .statusBar
         hudPanel.backgroundColor = .clear
         hudPanel.isOpaque = false
-        hudPanel.ignoresMouseEvents = true
+        hudPanel.ignoresMouseEvents = message.outputUID == nil && message.appBundleID == nil
         hudPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        hudPanel.contentViewController = NSHostingController(rootView: TransientHUDView(message: message))
+        hudPanel.contentViewController = NSHostingController(rootView: TransientHUDView(
+            message: message, style: viewModel.preferences.volumeHUDStyle ?? .tahoe
+        ).modifier(ScrollAdjustment(enabled: !hudPanel.ignoresMouseEvents) { [weak viewModel] delta in
+            guard let viewModel else { return }
+            if let bundle = message.appBundleID { viewModel.adjustAppVolume(delta, for: bundle) }
+            if let uid = message.outputUID { viewModel.adjustOutputVolume(delta, on: uid) }
+        }))
         self.panel = hudPanel
 
         let size = NSSize(width: 260, height: 46)

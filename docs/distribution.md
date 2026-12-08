@@ -12,4 +12,4 @@ bash scripts/package-app.sh --distribution
 
 The recipe checks the compiled deployment target, signs the app and DMG, submits the image to Apple, attaches the ticket, and verifies Gatekeeper acceptance before placing `AuralDock-macOS-arm64-release.dmg` under `build/`. [Apple’s packaging and signing guide](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 
-Before claiming hardware compatibility, run the [audio hardware checks](hardware-validation.md). The normal app omits the per-app tap mixer until those checks pass. Paid sales require checkout and a signed entitlement system. This build requires no trial or license key.
+Before distributing the mixer, run the [audio hardware checks](hardware-validation.md) and verify the combinations in the [feature baseline](feature-baseline.md). Paid sales require checkout and a signed entitlement system. This build requires no trial or license key.

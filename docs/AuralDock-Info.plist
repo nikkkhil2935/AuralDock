@@ -28,6 +28,8 @@
     <string>AuralDock captures selected app audio solely to apply per-app volume, equalizer, and routing locally on your Mac.</string>
     <key>NSCameraUsageDescription</key>
     <string>AuralDock shows a local camera preview thumbnail only when you turn on camera preflight.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>AuralDock lists paired devices when you open Bluetooth controls and connects to a device only when you choose it.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

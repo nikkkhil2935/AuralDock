@@ -46,12 +46,17 @@ public struct TransientHUDMessage: Identifiable, Equatable, Sendable {
     public let symbolName: String
     public let title: String
     public let valueText: String?
+    public let outputUID: String?
+    public let appBundleID: String?
 
-    public init(id: UUID = UUID(), symbolName: String, title: String, valueText: String? = nil) {
+    public init(id: UUID = UUID(), symbolName: String, title: String, valueText: String? = nil,
+                outputUID: String? = nil, appBundleID: String? = nil) {
         self.id = id
         self.symbolName = symbolName
         self.title = title
         self.valueText = valueText
+        self.outputUID = outputUID
+        self.appBundleID = appBundleID
     }
 }
 
@@ -69,6 +74,7 @@ public final class AuralDockViewModel {
     public private(set) var outputControls: OutputControls?
     public private(set) var outputControlsError: String?
     public var selectedControlOutputUID: String?
+    public private(set) var alertVolume: Double?
 
     public private(set) var activePreview: ProfilePreview?
     public private(set) var previewExpiresAt: Date?
@@ -108,6 +114,7 @@ public final class AuralDockViewModel {
         self.isOnboardingPresented = runtime.backend.store.settings.onboardingCompletedAt == nil &&
             !preferencesStore.preferences.onboardingDismissed
         reloadOutputControls()
+        alertVolume = runtime.backend.alertVolume()
     }
 
     public var backend: AudioBackend { runtime.backend }
@@ -121,7 +128,9 @@ public final class AuralDockViewModel {
         SettingsSection.allCases.filter { mixerAvailable || ($0 != .mixer && $0 != .effects) }
     }
     public var availableShortcutActions: [ShortcutAction] {
-        ShortcutAction.allCases.filter { mixerAvailable || $0 != .toggleMeetingMode }
+        ShortcutAction.allCases.filter {
+            mixerAvailable || ![.toggleMeetingMode, .appVolumeUp, .appVolumeDown, .appMute].contains($0)
+        }
     }
 
     public var readiness: CallReadySummary {
@@ -294,6 +303,7 @@ public final class AuralDockViewModel {
             previewExpiresAt = nil
         }
         reloadOutputControls()
+        alertVolume = backend.alertVolume()
     }
 
     // MARK: - Device Selection & Hardware Controls
@@ -338,17 +348,41 @@ public final class AuralDockViewModel {
     public func selectControlOutput(_ uid: String) {
         selectedControlOutputUID = uid
         reloadOutputControls()
+        alertVolume = backend.alertVolume()
     }
 
-    public func setOutputVolume(_ value: Double, on uid: String) {
+    @discardableResult
+    public func setOutputVolume(_ value: Double, on uid: String) -> Bool {
         runAction {
             let clamped = min(1, max(0, value))
             let verified = try backend.setOutputVolume(clamped, on: uid)
             outputControls = verified
             outputControlsError = nil
             let pct = Int(((verified.volume ?? clamped) * 100).rounded())
-            showHUD(symbol: "speaker.wave.3.fill", title: "Output volume", valueText: "\(pct)%")
+            showHUD(symbol: "speaker.wave.3.fill", title: "Output volume", valueText: "\(pct)%", outputUID: uid)
         }
+    }
+
+    @discardableResult
+    public func adjustDefaultOutputVolume(_ steps: Double) -> Bool {
+        guard let uid = snapshot.inventory?.routes.output else { return false }
+        return adjustOutputVolume(steps, on: uid)
+    }
+
+    @discardableResult
+    public func adjustOutputVolume(_ steps: Double, on uid: String) -> Bool {
+        guard let current = try? backend.outputControls(on: uid), current.canSetVolume,
+              let value = current.volume else { return false }
+        let step = (preferences.volumeStep ?? .normal).amount * steps
+        if steps > 0, current.muted == true, current.canSetMute { _ = setOutputMute(false, on: uid) }
+        return setOutputVolume(value + step, on: uid)
+    }
+
+    public func toggleDefaultOutputMute() -> Bool {
+        guard let uid = snapshot.inventory?.routes.output,
+              let current = try? backend.outputControls(on: uid), current.canSetMute,
+              let muted = current.muted else { return false }
+        return setOutputMute(!muted, on: uid)
     }
 
     public func setOutputBalance(_ value: Double, on uid: String) {
@@ -360,14 +394,28 @@ public final class AuralDockViewModel {
         }
     }
 
-    public func setOutputMute(_ muted: Bool, on uid: String) {
+    public func setAlertVolume(_ value: Double) {
+        runAction {
+            let clamped = min(1, max(0, value))
+            alertVolume = try backend.setAlertVolume(clamped)
+        }
+    }
+
+    public func adjustAlertVolume(_ steps: Double) {
+        let base = alertVolume ?? 0.5
+        let step = (preferences.volumeStep ?? .normal).amount * steps
+        setAlertVolume(base + step)
+    }
+
+    @discardableResult
+    public func setOutputMute(_ muted: Bool, on uid: String) -> Bool {
         runAction {
             let verified = try backend.setOutputMute(muted, on: uid)
             outputControls = verified
             outputControlsError = nil
             showHUD(
                 symbol: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                title: muted ? "Output muted" : "Output unmuted"
+                title: muted ? "Output muted" : "Output unmuted", outputUID: uid
             )
         }
     }
@@ -645,6 +693,65 @@ public final class AuralDockViewModel {
         }
     }
 
+    public func adjustAppVolume(_ steps: Double, for bundleID: String) {
+        let direction = steps * (preferences.volumeStep ?? .normal).amount
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            if direction > 0 { mix.muted = false }
+            mix.gain = min(1, max(0, mix.gain + direction))
+            profile.appMixes[bundleID] = mix
+        }
+        if lastError == nil { showAppVolume(bundleID) }
+    }
+
+    public func hotkeyTarget(frontmostBundleID: String?) -> String? {
+        let available = mixerRows.filter { !$0.isIgnored && $0.bundleID != nil }
+        if let active = available.first(where: { $0.isPlaying && $0.bundleID == frontmostBundleID }) ??
+            available.first(where: \.isPlaying) { return active.bundleID }
+        guard frontmostBundleID != "com.auraldock.app",
+              !preferences.ignoredBundleIDs.contains(frontmostBundleID ?? "") else { return nil }
+        return frontmostBundleID
+    }
+
+    public func handleAppHotkey(_ action: ShortcutAction, frontmostBundleID: String?) {
+        guard mixerAvailable, let bundleID = hotkeyTarget(frontmostBundleID: frontmostBundleID) else { return }
+        if snapshot.mixer[bundleID] == nil {
+            runAction { try backend.enableMixing(for: bundleID) }
+            guard lastError == nil else { return }
+        }
+        switch action {
+        case .appVolumeUp: adjustAppVolume(1, for: bundleID)
+        case .appVolumeDown: adjustAppVolume(-1, for: bundleID)
+        case .appMute:
+            setAppMuted(!(snapshot.profile.appMixes[bundleID]?.muted ?? false), for: bundleID)
+        default: return
+        }
+        if action == .appMute { showAppVolume(bundleID) }
+    }
+
+    private func showAppVolume(_ bundleID: String) {
+        let mix = snapshot.profile.appMixes[bundleID] ?? AppMix()
+        showHUD(symbol: mix.muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                title: AudioAppCatalog.displayName(for: bundleID),
+                valueText: mix.muted ? "Muted" : "\(Int((mix.gain * 100).rounded()))%", appBundleID: bundleID)
+    }
+
+    public func setAppBoost(_ boost: GainBoost, for bundleID: String) {
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.boost = boost
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
+    public func setAppLoudnessCompensation(_ enabled: Bool, for bundleID: String) {
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.loudnessCompensation = enabled
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
     public func setAppMuted(_ muted: Bool, for bundleID: String) {
         mutateActiveProfile { profile in
             var mix = profile.appMixes[bundleID] ?? AppMix()
@@ -657,7 +764,41 @@ public final class AuralDockViewModel {
         mutateActiveProfile { profile in
             var mix = profile.appMixes[bundleID] ?? AppMix()
             mix.outputUID = (outputUID?.isEmpty == false) ? outputUID : nil
+            mix.additionalOutputUIDs?.removeAll { $0 == outputUID }
             profile.appMixes[bundleID] = mix
+        }
+    }
+
+    public func toggleAdditionalAppOutput(_ uid: String, for bundleID: String) {
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            let primary = mix.outputUID ?? snapshot.inventory?.routes.output
+            guard uid != primary else { return }
+            var outputs = mix.additionalOutputUIDs ?? []
+            if outputs.contains(uid) {
+                outputs.removeAll { $0 == uid }
+            } else if outputs.count < 3 {
+                outputs.append(uid)
+            }
+            mix.additionalOutputUIDs = outputs
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
+    public func toggleAutomaticOutputPriority(_ enabled: Bool) {
+        mutateActiveProfile { $0.automaticallyPreferOutputs = enabled }
+    }
+
+    public func setManagedSoftwareVolume(_ enabled: Bool, for uid: String) {
+        mutateActiveProfile { profile in
+            var levels = profile.softwareOutputLevels ?? [:]
+            if enabled {
+                levels[uid] = levels[uid] ?? 1
+            } else {
+                levels.removeValue(forKey: uid)
+                profile.softwareMutedOutputs?.remove(uid)
+            }
+            profile.softwareOutputLevels = levels
         }
     }
 
@@ -715,18 +856,56 @@ public final class AuralDockViewModel {
         }
     }
 
-    public func equalizer(for outputUID: String) -> Equalizer {
-        snapshot.profile.equalizers[outputUID] ?? Equalizer()
+    public func equalizer(for outputUID: String, bundleID: String? = nil) -> Equalizer {
+        if let bundleID, let appEQ = snapshot.profile.appMixes[bundleID]?.equalizer { return appEQ }
+        return snapshot.profile.equalizers[outputUID] ?? Equalizer()
     }
 
-    public func setEqualizer(_ equalizer: Equalizer, for outputUID: String) {
+    public func setEqualizer(_ equalizer: Equalizer, for outputUID: String, bundleID: String? = nil) {
         guard equalizer.isValid else {
             lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
             return
         }
         mutateActiveProfile { profile in
-            profile.equalizers[outputUID] = equalizer
+            if let bundleID {
+                var mix = profile.appMixes[bundleID] ?? AppMix()
+                mix.equalizer = equalizer
+                profile.appMixes[bundleID] = mix
+            } else {
+                profile.equalizers[outputUID] = equalizer
+            }
         }
+    }
+
+    public func importHeadphoneCorrection(_ data: Data, for outputUID: String, bundleID: String? = nil) {
+        runAction {
+            guard let text = String(data: data, encoding: .utf8) else { throw BackendError.invalidSettings }
+            let correction = try HeadphoneCorrection.parseParametricEQ(text)
+            setEqualizer(correction, for: outputUID, bundleID: bundleID)
+        }
+    }
+
+    public func saveEqualizer(_ equalizer: Equalizer, named name: String) {
+        let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+        guard !trimmed.isEmpty else { return }
+        mutateSettings { next in
+            var presets = next.savedEqualizers ?? []
+            presets.append(SavedEqualizer(name: trimmed, equalizer: equalizer))
+            next.savedEqualizers = presets
+        }
+    }
+
+    public func renameEqualizer(_ id: UUID, to name: String) {
+        let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+        guard !trimmed.isEmpty else { return }
+        mutateSettings { next in
+            guard let index = next.savedEqualizers?.firstIndex(where: { $0.id == id }) else { return }
+            next.savedEqualizers?[index].name = trimmed
+        }
+    }
+
+    public func deleteEqualizer(_ id: UUID) {
+        mutateSettings { $0.savedEqualizers?.removeAll { $0.id == id } }
     }
 
     public func applyEQPreset(_ preset: EQPreset, for outputUID: String) {
@@ -882,6 +1061,8 @@ public final class AuralDockViewModel {
         case let .setAppMute(bundleID, muted):
             let currentMuted = snapshot.profile.appMixes[bundleID]?.muted ?? false
             setAppMuted(muted ?? !currentMuted, for: bundleID)
+        case let .setAppOutput(bundleID, uid):
+            setAppOutput(uid, for: bundleID)
         }
     }
 
@@ -889,7 +1070,8 @@ public final class AuralDockViewModel {
 
     private func filterDevices(direction: Direction) -> [Endpoint] {
         let query = deviceSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let devices = snapshot.inventory?.devices.filter { $0.supports(direction) } ?? []
+        let hidden = preferences.hiddenDevices ?? []
+        let devices = snapshot.inventory?.devices.filter { $0.supports(direction) && !hidden.contains($0.id) } ?? []
         guard !query.isEmpty else { return devices }
         return devices.filter {
             $0.name.lowercased().contains(query) || $0.transport.displayName.lowercased().contains(query)
@@ -930,8 +1112,10 @@ public final class AuralDockViewModel {
         toast = ToastFeedback(title: title, detail: detail, allowsProfileUndo: allowsProfileUndo)
     }
 
-    private func showHUD(symbol: String, title: String, valueText: String? = nil) {
+    private func showHUD(symbol: String, title: String, valueText: String? = nil,
+                         outputUID: String? = nil, appBundleID: String? = nil) {
         guard preferences.transientHUDEnabled else { return }
-        transientHUD = TransientHUDMessage(symbolName: symbol, title: title, valueText: valueText)
+        transientHUD = TransientHUDMessage(symbolName: symbol, title: title, valueText: valueText,
+                                          outputUID: outputUID, appBundleID: appBundleID)
     }
 }

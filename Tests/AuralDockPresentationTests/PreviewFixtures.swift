@@ -11,6 +11,7 @@ public final class FixtureAudioHardware: AudioHardware {
     public var mutedInputs: Set<String> = []
     public var microphonePermission: MicrophonePermission = .authorized
     public var simulatedMicPeak: Double = 0.42
+    public var simulatedAlertVolume: Double = 0.75
     public var failInventory: Bool = false
     public var failDefaultWrite: Bool = false
 
@@ -119,6 +120,15 @@ public final class FixtureAudioHardware: AudioHardware {
 
     public func inputIsMuted(_ uid: String) -> Bool? {
         mutedInputs.contains(uid)
+    }
+
+    public func alertVolume() -> Double? {
+        simulatedAlertVolume
+    }
+
+    public func setAlertVolume(_ value: Double) throws -> Double {
+        simulatedAlertVolume = min(1, max(0, value))
+        return simulatedAlertVolume
     }
 
     public func testMicrophone(_ uid: String) async throws -> Double {

@@ -57,7 +57,8 @@ public final class AudioBackend {
     private let mixer: (any AudioMixer)?
     private var armedApps: Set<String> = []
     private var failedApps: Set<String> = []
-    private var managedOutputs: [String: String] = [:]
+    private var managedOutputs: [String: [String]] = [:]
+    private var restoreOutputUID: String?
     private var lastInventory: Inventory?
     private var pending: [Direction: Recovery] = [:]
     private var attempts: [Direction: [Date]] = [:]
@@ -96,7 +97,10 @@ public final class AudioBackend {
         }
         var issues: [Incident.Code] = []
 
-        if let before = lastInventory { observeTransition(from: before, to: current, at: date) }
+        if let before = lastInventory {
+            observeTransition(from: before, to: current, at: date)
+            preferConnectedOutput(previous: before, current: &current, at: date)
+        }
         if mode == .active {
             for direction in Direction.allCases {
                 guard mode == .active, let recovery = pending[direction] else { continue }
@@ -104,11 +108,13 @@ public final class AudioBackend {
                                                        inventory: current, profile: profile)
                 if let uid = decision.targetUID {
                     if current.routes[direction] == uid {
+                        if direction == .output, decision.usesFallback { restoreOutputUID = recovery.expectedUID }
                         pending.removeValue(forKey: direction)
                     } else if direction == .input, previousInputWasMuted ||
                                 current.routes.input.flatMap(hardware.inputIsMuted) == true {
                         record(decision.code, .held, direction, current, uid, at: date)
                     } else if recover(recovery, decision: decision, target: uid, current: &current, at: date) {
+                        if direction == .output { restoreOutputUID = decision.usesFallback ? recovery.expectedUID : nil }
                         pending.removeValue(forKey: direction)
                     }
                 } else {
@@ -148,6 +154,7 @@ public final class AudioBackend {
         let before = try hardware.inventory()
         try writeRoute(uid, for: direction, expected: before.routes[direction])
         pending.removeValue(forKey: direction)
+        if direction == .output { restoreOutputUID = nil }
         if mode != .bypassed { mode = .manualHold }
         if direction == .input { previousInputWasMuted = hardware.inputIsMuted(uid) == true }
         lastInventory = try? hardware.inventory()
@@ -176,6 +183,7 @@ public final class AudioBackend {
         armedApps.removeAll()
         failedApps.removeAll()
         managedOutputs.removeAll()
+        restoreOutputUID = nil
         pending.removeAll()
         attempts.removeAll()
         lastInventory = nil
@@ -249,7 +257,10 @@ public final class AudioBackend {
         undo = UndoProfile(settings: previousSettings, changes: preview.preview.changes,
                            expectedSettings: settings, expectedRoutes: appliedRoutes)
         pending.removeValue(forKey: .input)
-        if preview.preview.profile.outputUID != nil { pending.removeValue(forKey: .output) }
+        if preview.preview.profile.outputUID != nil {
+            pending.removeValue(forKey: .output)
+            restoreOutputUID = nil
+        }
         attempts.removeAll()
         lastInventory = try? hardware.inventory()
         if mode != .bypassed { mode = .active }
@@ -290,11 +301,50 @@ public final class AudioBackend {
         try await runTest { try await self.hardware.playTestTone(uid) }
     }
 
-    public func outputControls(on uid: String) throws -> OutputControls { try hardware.outputControls(uid) }
+    public func outputControls(on uid: String) throws -> OutputControls {
+        let hardwareControls = Result { try hardware.outputControls(uid) }
+        let forced = profile.softwareOutputLevels?[uid]
+        let hasManagedAudio = managedOutputs.contains { bundle, outputs in
+            outputs.first == uid && mixer?.health(bundle) == .rendering && !failedApps.contains(bundle)
+        }
+        let underlying = (try? hardwareControls.get()) ?? OutputControls()
+        if mixer != nil, forced != nil || (!underlying.canSetVolume && hasManagedAudio) {
+            return OutputControls(volume: forced ?? 1, balance: underlying.balance,
+                                  muted: profile.softwareMutedOutputs?.contains(uid) == true,
+                                  canSetVolume: true, canSetBalance: underlying.canSetBalance,
+                                  canSetMute: true, usesManagedVolume: true)
+        }
+        return try hardwareControls.get()
+    }
+
+    public func inspectDevice(_ uid: String, direction: Direction) throws -> DeviceInspection {
+        try hardware.inspectDevice(uid, direction: direction)
+    }
+
+    public func setSampleRate(_ rate: Double, on uid: String, direction: Direction) throws -> DeviceInspection {
+        guard rate.isFinite, rate > 0 else { throw BackendError.invalidSettings }
+        return try hardware.setSampleRate(rate, on: uid, direction: direction)
+    }
+
+    public func setInputGain(_ gain: Double, on uid: String) throws -> DeviceInspection {
+        guard (0...1).contains(gain) else { throw BackendError.invalidSettings }
+        return try hardware.setInputGain(gain, on: uid)
+    }
 
     @discardableResult
     public func setOutputVolume(_ value: Double, on uid: String) throws -> OutputControls {
         guard (0...1).contains(value) else { throw BackendError.invalidSettings }
+        if try outputControls(on: uid).usesManagedVolume {
+            var settings = store.settings
+            guard let index = settings.profiles.firstIndex(where: { $0.id == settings.activeProfileID }) else {
+                throw BackendError.invalidSettings
+            }
+            var levels = settings.profiles[index].softwareOutputLevels ?? [:]
+            levels[uid] = value
+            settings.profiles[index].softwareOutputLevels = levels
+            try updateSettings(settings)
+            return try outputControls(on: uid)
+        }
         return try hardware.setOutputVolume(value, on: uid)
     }
 
@@ -306,7 +356,28 @@ public final class AudioBackend {
 
     @discardableResult
     public func setOutputMute(_ muted: Bool, on uid: String) throws -> OutputControls {
-        try hardware.setOutputMute(muted, on: uid)
+        if try outputControls(on: uid).usesManagedVolume {
+            var settings = store.settings
+            guard let index = settings.profiles.firstIndex(where: { $0.id == settings.activeProfileID }) else {
+                throw BackendError.invalidSettings
+            }
+            var mutedOutputs = settings.profiles[index].softwareMutedOutputs ?? []
+            if muted { mutedOutputs.insert(uid) } else { mutedOutputs.remove(uid) }
+            settings.profiles[index].softwareMutedOutputs = mutedOutputs
+            try updateSettings(settings)
+            return try outputControls(on: uid)
+        }
+        return try hardware.setOutputMute(muted, on: uid)
+    }
+
+    public func alertVolume() -> Double? {
+        hardware.alertVolume()
+    }
+
+    @discardableResult
+    public func setAlertVolume(_ value: Double) throws -> Double {
+        guard (0...1).contains(value) else { throw BackendError.invalidSettings }
+        return try hardware.setAlertVolume(value)
     }
 
     public func enableMixing(for bundleID: String) throws {
@@ -357,6 +428,12 @@ public final class AudioBackend {
             guard let old = before.routes[direction], old != now.routes[direction] else { continue }
             let lost = before.endpoint(old, for: direction) != nil && now.endpoint(old, for: direction) == nil
             let next = now.routes[direction]
+            if direction == .output, let restoreOutputUID, next == restoreOutputUID,
+               before.endpoint(restoreOutputUID, for: .output) == nil,
+               now.endpoint(restoreOutputUID, for: .output) != nil {
+                self.restoreOutputUID = nil
+                continue
+            }
             if direction == .output, lost || pending[.output] != nil {
                 // OS-selected routes during recovery cannot authorize an unmanaged fallback.
                 if pending[.output] == nil { pending[.output] = Recovery(expectedUID: old, direction: direction) }
@@ -369,6 +446,7 @@ public final class AudioBackend {
                 record(lost ? .inputMissing : .inputChanged, .observed, direction, now, preferred, at: date)
             } else {
                 pending.removeValue(forKey: direction)
+                if direction == .output { restoreOutputUID = nil }
                 if mode == .active { mode = .manualHold }
                 record(.routeConflict, .held, direction, now, nil, at: date)
             }
@@ -379,6 +457,33 @@ public final class AudioBackend {
                   before.endpoint(old, for: direction) != nil, now.endpoint(old, for: direction) == nil,
                   direction == .output || (profile.guardInput && old == profile.inputUID) else { continue }
             if pending[direction] == nil { pending[direction] = Recovery(expectedUID: old, direction: direction) }
+        }
+    }
+
+    private func preferConnectedOutput(previous: Inventory, current: inout Inventory, at date: Date) {
+        guard mode == .active, pending[.output] == nil else { return }
+        let priorities = [profile.outputUID].compactMap { $0 } +
+            profile.outputFallbacks.filter(\.approvedForPrivateAudio).map(\.uid)
+        let preferred = profile.automaticallyPreferOutputs == true
+            ? priorities.first { current.endpoint($0, for: .output) != nil } : nil
+        let candidate = restoreOutputUID.flatMap { current.endpoint($0, for: .output)?.id } ?? preferred
+        guard let candidate, candidate != current.routes.output,
+              previous.endpoint(candidate, for: .output) == nil else { return }
+        if candidate != restoreOutputUID {
+            do {
+                try writeRoute(candidate, for: .output, expected: current.routes.output)
+                current = try hardware.inventory()
+            } catch {
+                if let latest = try? hardware.inventory() { current = latest }
+                mode = .manualHold
+                record(.routeConflict, .failed, .output, current, candidate, at: date)
+            }
+            return
+        }
+        let decision = RecoveryDecision(code: .outputMissing, targetUID: candidate, usesFallback: false)
+        let recovery = Recovery(expectedUID: candidate, direction: .output)
+        if recover(recovery, decision: decision, target: candidate, current: &current, at: date) {
+            restoreOutputUID = nil
         }
     }
 
@@ -463,6 +568,7 @@ public final class AudioBackend {
 
     private func reconcileMixer(in inventory: Inventory, processes: [AudioProcess]?, at date: Date) {
         guard let mixer, mode != .bypassed else { return }
+        var hardwareLevels: [String: Double] = [:]
         for bundle in armedApps.sorted() {
             guard !failedApps.contains(bundle) else {
                 mixer.suspend(bundle)
@@ -476,8 +582,14 @@ public final class AudioBackend {
                 mixer.suspend(bundle)
                 continue
             }
+            let extraOutputs = (mix.additionalOutputUIDs ?? []).filter { $0 != uid }
+            guard extraOutputs.allSatisfy({ inventory.endpoint($0, for: .output) != nil }) else {
+                mixer.suspend(bundle)
+                continue
+            }
+            let destinations = [uid] + extraOutputs
             if case .paused = mode {
-                if managedOutputs[bundle] != uid { mixer.suspend(bundle) }
+                if managedOutputs[bundle] != destinations { mixer.suspend(bundle) }
                 continue
             }
             let matching = processes.filter { $0.bundleID == bundle }
@@ -487,18 +599,29 @@ public final class AudioBackend {
                     managedOutputs.removeValue(forKey: bundle)
                     continue
                 }
+                let outputLevel = profile.softwareMutedOutputs?.contains(uid) == true ? 0
+                    : profile.softwareOutputLevels?[uid] ?? 1
                 let gain = mix.effectiveGain(ceiling: profile.managedGainCeiling,
                                              meetingLevel: meetingMode ? profile.meetingLevels[bundle] : nil)
+                    * outputLevel
+                var equalizer = mix.equalizer ?? profile.equalizers[uid] ?? Equalizer()
+                if mix.loudnessCompensation == true {
+                    let volume = hardwareLevels[uid] ?? ((try? hardware.outputControls(uid))?.volume ?? 1)
+                    hardwareLevels[uid] = volume
+                    equalizer = equalizer.compensatingLoudness(at: volume * gain)
+                }
                 try mixer.apply(MixerRequest(bundleID: bundle, processes: matching, outputUID: uid,
-                                             gain: gain,
-                                             equalizer: profile.equalizers[uid] ?? Equalizer()))
+                                             additionalOutputUIDs: extraOutputs, gain: gain,
+                                             equalizer: equalizer))
                 if mixer.health(bundle) == .failed { throw BackendError.verificationFailed }
-                managedOutputs[bundle] = uid
+                managedOutputs[bundle] = destinations
             } catch {
                 mixer.suspend(bundle)
                 failedApps.insert(bundle)
                 // Fail open only when no mute was requested and the intended route is still the system route.
                 if !mix.muted, mix.gain > 0, profile.managedGainCeiling > 0,
+                   profile.softwareMutedOutputs?.contains(uid) != true,
+                   profile.softwareOutputLevels?[uid] != 0,
                    !meetingMode || profile.meetingLevels[bundle] != 0,
                    let latest = try? hardware.inventory(), latest.routes.output == uid,
                    latest.endpoint(uid, for: .output) != nil {

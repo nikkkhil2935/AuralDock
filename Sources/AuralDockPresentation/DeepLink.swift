@@ -12,11 +12,12 @@ public enum DeepLinkCommand: Equatable, Sendable {
     case setMeetingMode(Bool?)
     case setAppGain(bundleID: String, gain: Double)
     case setAppMute(bundleID: String, muted: Bool?)
+    case setAppOutput(bundleID: String, uid: String?)
 
     var changesAudioState: Bool {
         switch self {
         case .openPanel, .openSettings, .runPreflight, .previewProfile: false
-        case .emergencyBypass, .exitBypass, .resumeGuard, .pause, .setMeetingMode, .setAppGain, .setAppMute: true
+        case .emergencyBypass, .exitBypass, .resumeGuard, .pause, .setMeetingMode, .setAppGain, .setAppMute, .setAppOutput: true
         }
     }
 
@@ -73,6 +74,9 @@ public enum DeepLinkCommand: Equatable, Sendable {
                 return .setAppMute(bundleID: bundleID, muted: false)
             case "toggle":
                 return .setAppMute(bundleID: bundleID, muted: nil)
+            case "route":
+                guard rest.count == 3, !rest[2].isEmpty else { return nil }
+                return .setAppOutput(bundleID: bundleID, uid: rest[2] == "system" ? nil : rest[2])
             default:
                 guard let value = Double(action), value.isFinite else { return nil }
                 let normalized = value > 1 ? min(1, max(0, value / 100.0)) : min(1, max(0, value))

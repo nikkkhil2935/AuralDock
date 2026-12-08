@@ -6,11 +6,19 @@
 #include <stdint.h>
 
 typedef struct ADDSP ADDSP;
+typedef struct {
+    int32_t kind;
+    double frequency;
+    double gain;
+    double quality;
+} ADEQFilter;
 
 ADDSP *ad_dsp_create(double sampleRate);
 void ad_dsp_destroy(ADDSP *dsp);
 void ad_dsp_set_gain(ADDSP *dsp, float gain);
+void ad_dsp_set_boosted_gain(ADDSP *dsp, float gain);
 bool ad_dsp_set_eq(ADDSP *dsp, const double gains[5], bool bypassed);
+bool ad_dsp_set_filters(ADDSP *dsp, const ADEQFilter *filters, size_t count, double preamp, bool bypassed);
 void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames);
 
 #ifdef __APPLE__
@@ -18,7 +26,7 @@ void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames)
 
 typedef struct ADIO ADIO;
 
-ADIO *ad_io_create(double sampleRate, unsigned mode);
+ADIO *ad_io_create(double sampleRate, unsigned mode, unsigned outputCount);
 void ad_io_destroy(ADIO *io);
 void ad_io_enable(ADIO *io, bool enabled);
 ADDSP *ad_io_dsp(ADIO *io);
