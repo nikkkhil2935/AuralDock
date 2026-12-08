@@ -250,6 +250,11 @@ final class CoreAudioHAL: AudioHardware {
     private let nominalSampleRate = HAL.address(kAudioDevicePropertyNominalSampleRate)
     private let inputGain = HAL.address(kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeInput)
 
+    func exclusiveOwnerPID(_ uid: String, direction: Direction) -> Int32? {
+        guard let id = try? resolve(uid, for: direction) else { return nil }
+        return try? HAL.read(id, HAL.address(kAudioDevicePropertyHogMode), initial: Int32(-1))
+    }
+
     func inspectDevice(_ uid: String, direction: Direction) throws -> DeviceInspection {
         let id = try resolve(uid, for: direction)
         let current = try? HAL.read(id, nominalSampleRate, initial: Float64(0))

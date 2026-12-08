@@ -539,6 +539,22 @@ public final class AudioBackend {
         return try hardwareControls.get()
     }
 
+    /// Read-only troubleshooting scan. Unlike refresh(), this never reconciles
+    /// mixer sessions, changes routes, or writes hardware or profile settings.
+    public func scanAudioConflicts(runningApps: [ConflictProcess], selfPID: Int32) -> AudioConflictReport {
+        let inventory = try? hardware.inventory()
+        let processes = try? hardware.processes()
+        let targets = AudioConflictDetector.targets(inventory: inventory, profile: profile,
+            armed: armedApps, managed: managedOutputs)
+        let observations = targets.prefix(32).map { target in
+            ConflictDeviceObservation(target: target,
+                ownerPID: hardware.exclusiveOwnerPID(target.uid, direction: target.direction))
+        }
+        return AudioConflictDetector.evaluate(inventory: inventory, processes: processes,
+            runningApps: runningApps, observations: Array(observations),
+            targetCount: targets.count, selfPID: selfPID, at: .now)
+    }
+
     public func inspectDevice(_ uid: String, direction: Direction) throws -> DeviceInspection {
         try hardware.inspectDevice(uid, direction: direction)
     }

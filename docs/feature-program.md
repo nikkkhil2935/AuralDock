@@ -32,7 +32,7 @@ All features are individually scoped and integrated on a cumulative feature-bran
 | 26 | Automatic application updates | Partial | Opt-in Sparkle 2.10.1 source, signed-feed and Developer ID gate, automatic/manual checks, preview channel, release preflight; signed packaging, feed publication, rollback and native validation pending |
 | 27 | Preset import and export | Source implemented | Versioned portable profiles and EQ library, JSON backup/restore as new copies, bounded validation, preview and explicit import; native verification pending |
 | 28 | Audio engine health monitoring | Source implemented | Session callback/format/timestamp/budget counters, watchdog context, route availability and sanitized report; native performance and recovery verification pending |
-| 29 | Audio utility conflict detection | Pending | Public observable conflicts, uncertainty and no unauthorized termination |
+| 29 | Audio utility conflict detection | Source implemented | Read-only bounded device ownership scan, known running utilities, virtual routes and feedback-risk observations, local troubleshooting; native verification pending |
 | 30 | Mixed-sample-rate multi-device routing | Pending | Resampling, independent clock drift, channel mapping and disconnect safety |
 
 Companion feature docs: smart-audio-notch.md, voice-clarity.md, volume-normalization.md.

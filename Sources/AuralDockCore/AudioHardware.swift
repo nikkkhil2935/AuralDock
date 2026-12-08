@@ -10,6 +10,7 @@ public protocol AudioHardware: AnyObject {
     func setOutputVolume(_ value: Double, on uid: String) throws -> OutputControls
     func setOutputBalance(_ value: Double, on uid: String) throws -> OutputControls
     func setOutputMute(_ muted: Bool, on uid: String) throws -> OutputControls
+    func exclusiveOwnerPID(_ uid: String, direction: Direction) -> Int32?
     func inspectDevice(_ uid: String, direction: Direction) throws -> DeviceInspection
     func setSampleRate(_ rate: Double, on uid: String, direction: Direction) throws -> DeviceInspection
     func setInputGain(_ gain: Double, on uid: String) throws -> DeviceInspection
@@ -42,6 +43,7 @@ public extension AudioHardware {
         throw BackendError.unsupported
     }
     var microphonePermission: MicrophonePermission { .unavailable }
+    func exclusiveOwnerPID(_ uid: String, direction: Direction) -> Int32? { nil }
     func inspectDevice(_ uid: String, direction: Direction) throws -> DeviceInspection { throw BackendError.unsupported }
     func setSampleRate(_ rate: Double, on uid: String, direction: Direction) throws -> DeviceInspection {
         throw BackendError.unsupported
