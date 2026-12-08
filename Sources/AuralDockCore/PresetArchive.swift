@@ -43,7 +43,18 @@ public struct PortableAudioProfile: Codable, Equatable, Sendable {
         appMixes.values.allSatisfy { $0.outputUID == nil && $0.additionalOutputUIDs == nil } &&
         (duckingRules?.allSatisfy {
             PresetArchive.validBundle($0.triggerBundleID) && PresetArchive.validBundle($0.targetBundleID)
-        } ?? true) && materialize(name: name).isValid
+        } ?? true) && originalValuesAreValid
+    }
+
+    private var originalValuesAreValid: Bool {
+        // Validate before re-keying: duplicate rule/stage IDs and invalid
+        // original configurations must not become valid by materialization.
+        var profile = Profile(name: name)
+        profile.appMixes = appMixes
+        profile.meetingLevels = meetingLevels
+        profile.duckingRules = duckingRules
+        profile.managedGainCeiling = managedGainCeiling
+        return profile.isValid
     }
 
     fileprivate func materialize(name: String) -> Profile {
@@ -120,6 +131,7 @@ public struct PresetArchive: Codable, Equatable, Sendable {
     }
     public static func decode(_ data: Data) throws -> Self {
         guard data.count <= maximumBytes else { throw PresetArchiveError.tooLarge }
+        guard !data.isEmpty, !data.contains(0), String(data: data, encoding: .utf8) != nil else { throw PresetArchiveError.invalid }
         // Bounded nesting before invoking Foundation JSON parsing. Ignore braces in strings.
         var depth = 0, quoted = false, escaped = false
         for byte in data {

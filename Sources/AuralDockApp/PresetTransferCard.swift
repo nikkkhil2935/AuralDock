@@ -1,6 +1,7 @@
 #if os(macOS)
 import SwiftUI
 import AppKit
+import Darwin
 import UniformTypeIdentifiers
 import AuralDockCore
 import AuralDockPresentation
@@ -86,7 +87,7 @@ struct PresetTransferCard: View {
                 if let message {
                     Text(message).font(.caption).foregroundStyle(failed ? Color.orange : Color.secondary)
                 }
-                Text("Files may contain your profile names, app bundle IDs and EQ/plugin settings. Share only with trusted recipients. Backups exclude device mappings, automation triggers, permissions, recordings, usage history and account data. Export a device EQ separately if needed.")
+                Text("Files may contain your profile names, app bundle IDs and EQ/plugin settings. Share only with trusted recipients. Backups exclude device mappings, context-profile triggers, permissions, recordings, usage history and account data. Export a device EQ separately if needed.")
                     .font(.caption2).foregroundStyle(.secondary)
             }
         }
@@ -110,12 +111,21 @@ struct PresetTransferCard: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         pending = nil
         do {
-            let values = try url.resourceValues(forKeys: [.isRegularFileKey,.fileSizeKey])
-            guard values.isRegularFile == true else { throw PresetArchiveError.invalid }
-            guard let size = values.fileSize, size <= PresetArchive.maximumBytes else { throw PresetArchiveError.tooLarge }
-            let file = try FileHandle(forReadingFrom: url)
+            let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+            guard fd >= 0 else { throw PresetArchiveError.invalid }
+            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             defer { try? file.close() }
-            let data = try file.read(upToCount: PresetArchive.maximumBytes + 1) ?? Data()
+            var info = stat()
+            guard fstat(fd, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
+                throw PresetArchiveError.invalid
+            }
+            guard info.st_size <= PresetArchive.maximumBytes else { throw PresetArchiveError.tooLarge }
+            var data = Data()
+            while data.count <= PresetArchive.maximumBytes {
+                let block = try file.read(upToCount: min(8192, PresetArchive.maximumBytes + 1 - data.count)) ?? Data()
+                if block.isEmpty { break }
+                data.append(block)
+            }
             let archive = try PresetArchive.decode(data)
             if equalizersOnly && !archive.profiles.isEmpty { throw PresetArchiveError.invalid }
             pending = archive; message = nil; failed = false
