@@ -16,10 +16,13 @@ struct ContextProfileTests {
         let b = ContextProfileRule(profileID: "music", kind: .playing, value: "b", priority: 50)
         let observation = ContextProfileObservation(playing: ["a","b"], foreground: nil, connected: nil, localMinute: 0)
         let date = Date()
-        #expect(state.evaluate(rules: [a,b], observation: observation, activeProfileID: "focus", at: date) == nil)
-        #expect(state.evaluate(rules: [a,b], observation: observation, activeProfileID: "focus", at: date.addingTimeInterval(1.1))?.id == b.id)
+        let checkedObservation1 = state.evaluate(rules: [a,b], observation: observation, activeProfileID: "focus", at: date) == nil
+        #expect(checkedObservation1)
+        let checkedObservation2 = state.evaluate(rules: [a,b], observation: observation, activeProfileID: "focus", at: date.addingTimeInterval(1.1))?.id == b.id
+        #expect(checkedObservation2)
         state.consume(b.id)
-        #expect(state.evaluate(rules: [a,b], observation: observation, activeProfileID: "focus", at: date.addingTimeInterval(2)) == nil)
+        let checkedObservation3 = state.evaluate(rules: [a,b], observation: observation, activeProfileID: "focus", at: date.addingTimeInterval(2)) == nil
+        #expect(checkedObservation3)
     }
     @Test func routingChangesRequireConfirmation() {
         var a = Profile(name: "A")

@@ -64,17 +64,26 @@ struct AirPodsBatteryTests {
     @Test func lowWarningUsesEarbudNotCaseAndHasHysteresis() throws {
         var state = AirPodsWarningState()
         let caseOnly = try report(#"{"AirPods":{"device_batteryLevelLeft":80,"device_batteryLevelCase":1}}"#)
-        #expect(state.evaluate(caseOnly.devices).isEmpty)
+        let checkedObservation1 = state.evaluate(caseOnly.devices).isEmpty
+        #expect(checkedObservation1)
         let low = try report(#"{"AirPods":{"device_batteryLevelLeft":20,"device_batteryLevelRight":80}}"#)
-        #expect(state.evaluate(low.devices).first?.percent == 20)
-        #expect(state.evaluate(low.devices).isEmpty)
-        #expect(state.evaluate([]).isEmpty)
-        #expect(state.evaluate(low.devices).isEmpty)
+        let checkedObservation2 = state.evaluate(low.devices).first?.percent == 20
+        #expect(checkedObservation2)
+        let checkedObservation3 = state.evaluate(low.devices).isEmpty
+        #expect(checkedObservation3)
+        let checkedObservation4 = state.evaluate([]).isEmpty
+        #expect(checkedObservation4)
+        let checkedObservation5 = state.evaluate(low.devices).isEmpty
+        #expect(checkedObservation5)
         let marginal = try report(#"{"AirPods":{"device_batteryLevelLeft":25}}"#)
-        #expect(state.evaluate(marginal.devices).isEmpty)
-        #expect(state.evaluate(low.devices).isEmpty)
+        let checkedObservation6 = state.evaluate(marginal.devices).isEmpty
+        #expect(checkedObservation6)
+        let checkedObservation7 = state.evaluate(low.devices).isEmpty
+        #expect(checkedObservation7)
         let recovered = try report(#"{"AirPods":{"device_batteryLevelLeft":26}}"#)
-        #expect(state.evaluate(recovered.devices).isEmpty)
-        #expect(state.evaluate(low.devices).first?.percent == 20)
+        let checkedObservation8 = state.evaluate(recovered.devices).isEmpty
+        #expect(checkedObservation8)
+        let checkedObservation9 = state.evaluate(low.devices).first?.percent == 20
+        #expect(checkedObservation9)
     }
 }

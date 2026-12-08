@@ -36,13 +36,20 @@ struct MicrophoneActivityTests {
         let now = ContinuousClock.now
         var state = MicrophoneActivityWarningState()
         let active = MicrophoneActivityReport(processes: [process(1, "call", true)])
-        #expect(state.observe(active, at: now).count == 1)
-        #expect(state.observe(active, at: now.advanced(by: .seconds(20))).isEmpty)
-        #expect(state.observe(.init(processes: nil), at: now.advanced(by: .seconds(21))).isEmpty)
-        #expect(state.observe(.init(processes: [process(1, "call", nil)]), at: now.advanced(by: .seconds(22))).isEmpty)
-        #expect(state.observe(active, at: now.advanced(by: .seconds(23))).isEmpty)
-        #expect(state.observe(.init(processes: [process(1, "call", false)]), at: now.advanced(by: .seconds(24))).isEmpty)
-        #expect(state.observe(active, at: now.advanced(by: .seconds(25))).count == 1)
+        let checkedObservation1 = state.observe(active, at: now).count == 1
+        #expect(checkedObservation1)
+        let checkedObservation2 = state.observe(active, at: now.advanced(by: .seconds(20))).isEmpty
+        #expect(checkedObservation2)
+        let checkedObservation3 = state.observe(.init(processes: nil), at: now.advanced(by: .seconds(21))).isEmpty
+        #expect(checkedObservation3)
+        let checkedObservation4 = state.observe(.init(processes: [process(1, "call", nil)]), at: now.advanced(by: .seconds(22))).isEmpty
+        #expect(checkedObservation4)
+        let checkedObservation5 = state.observe(active, at: now.advanced(by: .seconds(23))).isEmpty
+        #expect(checkedObservation5)
+        let checkedObservation6 = state.observe(.init(processes: [process(1, "call", false)]), at: now.advanced(by: .seconds(24))).isEmpty
+        #expect(checkedObservation6)
+        let checkedObservation7 = state.observe(active, at: now.advanced(by: .seconds(25))).count == 1
+        #expect(checkedObservation7)
     }
 
     @Test func warningsAggregateAndThrottleWithoutQueueing() {
@@ -51,20 +58,28 @@ struct MicrophoneActivityTests {
         let one = process(1, "first", true)
         let two = process(2, "second", true)
         let three = process(3, "third", true)
-        #expect(state.observe(.init(processes: [one]), at: now).count == 1)
-        #expect(state.observe(.init(processes: [one,two]), at: now.advanced(by: .seconds(2))).isEmpty)
-        #expect(state.observe(.init(processes: [one,two]), at: now.advanced(by: .seconds(15))).isEmpty)
-        #expect(state.observe(.init(processes: [one,two,three]), at: now.advanced(by: .seconds(16))).first?.bundleID == "third")
+        let checkedObservation8 = state.observe(.init(processes: [one]), at: now).count == 1
+        #expect(checkedObservation8)
+        let checkedObservation9 = state.observe(.init(processes: [one,two]), at: now.advanced(by: .seconds(2))).isEmpty
+        #expect(checkedObservation9)
+        let checkedObservation10 = state.observe(.init(processes: [one,two]), at: now.advanced(by: .seconds(15))).isEmpty
+        #expect(checkedObservation10)
+        let checkedObservation11 = state.observe(.init(processes: [one,two,three]), at: now.advanced(by: .seconds(16))).first?.bundleID == "third"
+        #expect(checkedObservation11)
         state.reset()
-        #expect(state.observe(.init(processes: [one,two,three]), at: now.advanced(by: .seconds(17))).count == 3)
+        let checkedObservation12 = state.observe(.init(processes: [one,two,three]), at: now.advanced(by: .seconds(17))).count == 3
+        #expect(checkedObservation12)
     }
 
     @Test func disappearedProcessesRearmWarnings() {
         let now = ContinuousClock.now
         var state = MicrophoneActivityWarningState()
         let active = MicrophoneActivityReport(processes: [process(1, "call", true)])
-        #expect(state.observe(active, at: now).count == 1)
-        #expect(state.observe(.init(processes: []), at: now.advanced(by: .seconds(1))).isEmpty)
-        #expect(state.observe(active, at: now.advanced(by: .seconds(20))).count == 1)
+        let checkedObservation13 = state.observe(active, at: now).count == 1
+        #expect(checkedObservation13)
+        let checkedObservation14 = state.observe(.init(processes: []), at: now.advanced(by: .seconds(1))).isEmpty
+        #expect(checkedObservation14)
+        let checkedObservation15 = state.observe(active, at: now.advanced(by: .seconds(20))).count == 1
+        #expect(checkedObservation15)
     }
 }
