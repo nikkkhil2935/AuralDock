@@ -36,8 +36,25 @@ size_t ad_record_write(ADRecordingRing *ring, const float *stereo, size_t frames
 size_t ad_record_read(ADRecordingRing *ring, float *stereo, size_t capacityFrames);
 uint64_t ad_record_dropped(ADRecordingRing *ring);
 
+typedef struct ADMicDSP ADMicDSP;
+ADMicDSP *ad_mic_create(double rate);
+void ad_mic_destroy(ADMicDSP *mic);
+bool ad_mic_set_strength(ADMicDSP *mic, float strength);
+void ad_mic_render(ADMicDSP *mic, const float *input, float *output, size_t frames);
 #ifdef __APPLE__
 #include <CoreAudio/CoreAudio.h>
+typedef struct ADMicBridge ADMicBridge;
+ADMicBridge *ad_mic_bridge_create(double rate, uint32_t inputChannels);
+void ad_mic_bridge_destroy(ADMicBridge *bridge);
+void ad_mic_bridge_enable(ADMicBridge *bridge, bool enabled);
+bool ad_mic_bridge_strength(ADMicBridge *bridge, float strength);
+bool ad_mic_bridge_failed(ADMicBridge *bridge);
+uint64_t ad_mic_bridge_input_frames(ADMicBridge *bridge);
+uint64_t ad_mic_bridge_output_frames(ADMicBridge *bridge);
+float ad_mic_bridge_raw_peak(ADMicBridge *bridge);
+float ad_mic_bridge_clean_peak(ADMicBridge *bridge);
+OSStatus ad_mic_bridge_install_input(AudioObjectID device, ADMicBridge *bridge, AudioDeviceIOProcID *token);
+OSStatus ad_mic_bridge_install_output(AudioObjectID device, ADMicBridge *bridge, AudioDeviceIOProcID *token);
 
 typedef struct ADIO ADIO;
 
