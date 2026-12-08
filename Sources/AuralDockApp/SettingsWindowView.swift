@@ -410,6 +410,7 @@ struct SettingsWindowView: View {
 
     private var effectsSection: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
+            MicrophoneNoiseControls(viewModel: viewModel)
             VoiceClaritySettings(viewModel: viewModel)
             if !viewModel.outputDevices.isEmpty {
                 Picker("Output Device", selection: $selectedEQOutputUID) {
@@ -657,7 +658,7 @@ struct SettingsWindowView: View {
                         .font(.system(size: 12))
                     Text("• Incident logs store only timestamps, reason codes, outcomes, and transport categories.")
                         .font(.system(size: 12))
-                    Text("• Microphone permission is used solely when you click Test Mic.")
+                    Text("• Microphone access requires an explicit test or noise suppression start. Processed input is forwarded only to your chosen virtual device; receiving apps may record or transmit it.")
                         .font(.system(size: 12))
                     if viewModel.mixerAvailable {
                         Text("• Audio Capture permission applies when you enable mixing for an app.")

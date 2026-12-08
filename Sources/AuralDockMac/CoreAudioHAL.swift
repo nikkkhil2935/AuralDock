@@ -156,9 +156,8 @@ final class CoreAudioHAL: AudioHardware {
         noiseSession = session
         do { try session.start() }
         catch {
-            session.disable()
-            noiseLastStatus = session.status
-            do { try session.close(); noiseSession = nil } catch { /* Retain callback context until teardown succeeds. */ }
+            session.disable(detail: "Could not start microphone audio bridge")
+            do { try session.close(); noiseLastStatus = session.status; noiseSession = nil } catch { /* Retain callback context until teardown succeeds. */ }
             throw error
         }
     }

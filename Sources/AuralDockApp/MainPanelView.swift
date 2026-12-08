@@ -13,6 +13,7 @@ struct MainPanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             RecordingStatusBanner(viewModel: viewModel)
+            MicrophoneNoiseBanner(viewModel: viewModel)
             panelHeader
                 .padding(.horizontal, AuralTokens.spacingL)
                 .padding(.top, AuralTokens.spacingM)

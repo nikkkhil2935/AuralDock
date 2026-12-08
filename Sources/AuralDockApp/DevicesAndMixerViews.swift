@@ -13,6 +13,7 @@ struct DevicesTabView: View {
     var body: some View {
         VStack(spacing: AuralTokens.spacingM) {
             MicrophoneMuteCard(viewModel: viewModel)
+            MicrophoneNoiseControls(viewModel: viewModel)
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)

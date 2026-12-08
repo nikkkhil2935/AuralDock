@@ -204,7 +204,9 @@ struct NotchHostView: View {
     }
 
     private var collapsedStatusLabel: String {
+        if viewModel.recordingStatus?.state == .recording && viewModel.microphoneNoiseStatus?.capturesAudio == true { return "REC · MIC" }
         if viewModel.recordingStatus?.state == .recording { return "REC · Audio recording" }
+        if viewModel.microphoneNoiseStatus?.capturesAudio == true { return "MIC · Noise suppression" }
         if viewModel.snapshot.mode == .bypassed { return "Bypass" }
         if viewModel.isInCallContext {
             return viewModel.activeMeetingAppLabel ?? "In Call"

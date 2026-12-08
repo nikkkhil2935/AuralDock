@@ -135,7 +135,7 @@ public final class AudioBackend {
         let inventory = try hardware.inventory()
         guard inventory.endpoint(uid, for: .input) != nil else { throw BackendError.deviceUnavailable }
         guard hardware.canSetInputMute(uid) else { throw BackendError.unsupported }
-        if muted { try stopMicrophoneNoise() }
+        if muted { try? stopMicrophoneNoise() }
         try hardware.setInputMute(muted, on: uid)
         guard hardware.inputIsMuted(uid) == muted else { throw BackendError.verificationFailed }
         if inventory.routes.input == uid {
@@ -147,7 +147,7 @@ public final class AudioBackend {
     /// One-way privacy action; never unmute another endpoint implicitly.
     public func muteConnectedMicrophones() throws -> MicrophoneMuteReport {
         // Disable forwarding before attempting any individual hardware mute.
-        try stopMicrophoneNoise()
+        try? stopMicrophoneNoise()
         let inputs = try hardware.inventory().devices.filter { $0.supports(.input) }
         var report = MicrophoneMuteReport()
         for device in inputs {
@@ -233,6 +233,8 @@ public final class AudioBackend {
     }
 
     public func selectDefault(_ uid: String, for direction: Direction) throws {
+        if direction == .output, hardware.microphoneNoiseStatus?.destinationUID == uid,
+           hardware.microphoneNoiseStatus?.capturesAudio == true { try stopMicrophoneNoise() }
         let before = try hardware.inventory()
         try writeRoute(uid, for: direction, expected: before.routes[direction])
         pending.removeValue(forKey: direction)
@@ -357,6 +359,10 @@ public final class AudioBackend {
         }
         self.preview = nil
         guard preview.preview.unavailableDirections.isEmpty else { throw BackendError.deviceUnavailable }
+        if let mic = hardware.microphoneNoiseStatus, mic.capturesAudio,
+           preview.preview.changes.contains(where: { $0.direction == .output && $0.toUID == mic.destinationUID }) {
+            try stopMicrophoneNoise()
+        }
         var settings = store.settings
         settings.activeProfileID = preview.preview.profile.id
         let previousSettings = store.settings

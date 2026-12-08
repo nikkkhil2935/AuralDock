@@ -145,6 +145,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = viewModel.isInCallContext
             _ = viewModel.snapshot.processes
             _ = viewModel.recordingStatus
+            _ = viewModel.microphoneNoiseStatus
+            _ = viewModel.isStartingMicrophoneNoise
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.syncPresentedSurfaces()
@@ -313,14 +315,18 @@ final class StatusBarController: NSObject {
         let shownName = Date.now < showOutputUntil
             ? output?.transport.symbolName(for: .output) ?? symbolName : symbolName
         let recording = viewModel.recordingStatus?.state == .recording
-        let symbol = NSImage(systemSymbolName: recording ? "record.circle.fill" : shownName,
-                             accessibilityDescription: recording ? "Recording application audio" : readiness.headline)
-        symbol?.isTemplate = !recording
+        let mic = viewModel.microphoneNoiseStatus?.capturesAudio == true
+        let title = recording && mic ? " REC · MIC" : recording ? " REC" : mic ? " MIC" : ""
+        let description = recording && mic ? "Recording playback and processing microphone" :
+            recording ? "Recording application audio" : mic ? "Processing microphone" : readiness.headline
+        let symbol = NSImage(systemSymbolName: recording ? "record.circle.fill" : mic ? "mic.fill" : shownName,
+                             accessibilityDescription: description)
+        symbol?.isTemplate = true
         button.image = symbol
-        button.contentTintColor = recording ? .systemRed : nil
-        button.imagePosition = recording ? .imageLeading : .imageOnly
-        button.title = recording ? " REC" : ""
-        button.toolTip = recording ? "AuralDock — Recording application audio" : "AuralDock — \(readiness.headline)"
+        button.contentTintColor = recording ? .systemRed : mic ? .systemOrange : nil
+        button.imagePosition = recording || mic ? .imageLeading : .imageOnly
+        button.title = title
+        button.toolTip = "AuralDock — \(description)"
     }
 
     @objc private func handleStatusButtonClick(_ sender: AnyObject?) {
@@ -468,6 +474,7 @@ final class NotchPanelController: NSObject {
             && viewModel.readiness.state == .verified
             && !viewModel.isInCallContext
             && viewModel.recordingStatus?.state != .recording
+            && viewModel.microphoneNoiseStatus?.capturesAudio != true
             && !(viewModel.snapshot.processes ?? []).contains(where: { $0.isPlaying })
         if shouldHideIdle {
             hoverTask?.cancel()
