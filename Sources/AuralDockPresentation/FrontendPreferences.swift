@@ -220,6 +220,8 @@ public struct FrontendPreferences: Codable, Equatable, Sendable {
     public var mcpAllowChanges: Bool?
     public var audioUsageEnabled: Bool?
     public var audioUsageRetentionDays: Int?
+    public var automaticUpdateChecks: Bool?
+    public var updateChannel: UpdateChannel?
     public var volumeStep: VolumeStep?
     public var appearance: AppearanceChoice?
     public var popupDensity: PopupDensity?

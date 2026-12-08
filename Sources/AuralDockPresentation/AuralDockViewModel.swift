@@ -116,6 +116,11 @@ public final class AuralDockViewModel {
     public private(set) var airPodsBatteryReport: AirPodsBatteryReport?
     public private(set) var airPodsBatteryRefreshing = false
     public var onAirPodsBatteryRefresh: (() -> Void)?
+    public var onCheckForUpdates: (() -> Void)?
+    public private(set) var updateStatus: UpdateAvailability = .unavailable
+    public func publishUpdateStatus(_ status: UpdateAvailability) {
+        if updateStatus != status { updateStatus = status }
+    }
     private var batteryWarningState = AirPodsWarningState()
 
     public func setAirPodsBatteryRefreshing(_ refreshing: Bool) {

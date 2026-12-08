@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let batteryMonitor = AirPodsBatteryMonitor()
     private let raycastBridge = RaycastBridge()
     private let mcpBridge = RaycastBridge(isMCP: true)
+    private let updateController = SignedUpdateController()
     private var isShuttingDown = false
     private var appliedAppearance: AppearanceChoice?
 
@@ -89,6 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.hudController = hud
 
             model.start()
+            updateController.start(model: model)
+            model.onCheckForUpdates = { [weak self] in self?.updateController.checkNow() }
             registerShortcuts()
             syncPresentedSurfaces()
             observeViewModelChanges()
@@ -163,6 +166,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = viewModel.recordingStatus
             _ = viewModel.microphoneNoiseStatus
             _ = viewModel.isStartingMicrophoneNoise
+            _ = viewModel.isRunningMicTest
+            _ = viewModel.isRunningToneTest
             _ = viewModel.showMicrophoneActivity
             _ = viewModel.localMicrophoneActive
         } onChange: { [weak self] in
@@ -178,6 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         batteryMonitor.update(viewModel: viewModel)
         raycastBridge.publish(viewModel)
         mcpBridge.publish(viewModel)
+        updateController.sync()
         mediaKeys.update(enabled: viewModel.preferences.handleMediaKeys == true)
         let appearance = viewModel.preferences.appearance ?? .system
         if appliedAppearance != appearance {

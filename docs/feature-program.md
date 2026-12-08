@@ -29,7 +29,7 @@ All features are individually scoped and integrated on a cumulative feature-bran
 | 23 | Raycast integration | Source implemented | Opt-in local snapshot, searchable Raycast commands, strict URL requests and native confirmation; extension build and Mac verification pending |
 | 24 | Local MCP server for AI control | Source implemented | Local stdio server, independent opt-in read export, double write opt-in, strict requests and native confirmation; dependency/client and Mac verification pending |
 | 25 | Audio usage statistics | Source implemented | Opt-in daily aggregates, per-app observed stream duration, default/managed output estimates, weekly charts, 7/30-day retention and reset; native verification pending |
-| 26 | Automatic application updates | Pending | Signed releases/feed, verification, rollback and user control |
+| 26 | Automatic application updates | Partial | Opt-in Sparkle 2.10.1 source, signed-feed and Developer ID gate, automatic/manual checks, preview channel, release preflight; signed packaging, feed publication, rollback and native validation pending |
 | 27 | Preset import and export | Pending | Versioned validated format, size bounds and no secrets |
 | 28 | Audio engine health monitoring | Partial | Existing watchdog/health; telemetry, diagnostics and recovery validation pending |
 | 29 | Audio utility conflict detection | Pending | Public observable conflicts, uncertainty and no unauthorized termination |

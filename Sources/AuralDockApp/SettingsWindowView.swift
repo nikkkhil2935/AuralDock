@@ -74,6 +74,7 @@ struct SettingsWindowView: View {
 
     private var generalSection: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
+            ApplicationUpdatesCard(viewModel: viewModel)
             AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
                     Picker("Theme", selection: Binding(
