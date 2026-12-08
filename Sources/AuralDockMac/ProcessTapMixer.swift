@@ -9,6 +9,7 @@ final class ProcessTapMixer: AudioMixer {
     private var sessions: [String: TapSession] = [:]
     private var retiring: [TapSession] = []
     private let recorder = PlaybackRecorder()
+    private var lastFailedSamples: [String: EngineHealthSample] = [:]
 
     init(hal: CoreAudioHAL) { self.hal = hal }
 
@@ -25,7 +26,8 @@ final class ProcessTapMixer: AudioMixer {
         if let old, old.sourceIDs == sourceIDs, old.identities == identities, old.outputs == outputs,
            old.outputUIDs == outputUIDs, old.rate == rate,
            !old.isFailed {
-            try old.update(request)
+            do { try old.update(request); lastFailedSamples.removeValue(forKey: request.bundleID) }
+            catch { if let sample = old.healthSample { lastFailedSamples[request.bundleID] = sample }; throw error }
             return
         }
 
@@ -59,7 +61,9 @@ final class ProcessTapMixer: AudioMixer {
             }
             sessions[request.bundleID] = next
             try next.update(request)
+            lastFailedSamples.removeValue(forKey: request.bundleID)
         } catch let failure {
+            if let sample = next.healthSample { lastFailedSamples[request.bundleID] = sample }
             next.pause()
             retiring.append(next)
             try drainRetiring()
@@ -104,11 +108,14 @@ final class ProcessTapMixer: AudioMixer {
         }
         try drainRetiring()
         guard sessions.isEmpty else { throw BackendError.cleanupFailed }
+        lastFailedSamples.removeAll()
     }
 
     func health(_ bundleID: String) -> MixerHealth? { sessions[bundleID]?.health }
     func playbackPeak(_ bundleID: String) -> Double? { sessions[bundleID]?.playbackPeak }
     func listeningMeter(_ bundleID: String) -> ListeningMeterSample? { sessions[bundleID]?.listeningMeter }
+    func engineHealth(_ bundleID: String) -> EngineHealthSample? { lastFailedSamples[bundleID] ?? sessions[bundleID]?.healthSample }
+    func clearEngineHealth(_ bundleID: String) { lastFailedSamples.removeValue(forKey: bundleID) }
 
     private func drainRetiring() throws {
         retiring = retiring.filter { session in
@@ -135,6 +142,11 @@ private final class TapSession {
     private var lastProgress: ContinuousClock.Instant = .now
     private var started = false
     private var closing = false
+    private var watchdogTriggered = false
+    var healthSample: EngineHealthSample? {
+        io?.healthSample(sessionID: listeningSessionID, rate: rate,
+                         delay: configured?.audioDelay.milliseconds ?? 0, watchdog: watchdogTriggered)
+    }
 
     init(outputs: [AudioObjectID], outputUIDs: [String], sourceIDs: [AudioObjectID], identities: [Int32], rate: Double) {
         self.outputs = outputs
@@ -226,6 +238,7 @@ private final class TapSession {
             lastProgress = .now
         } else if (frames == 0 || request.processes.contains(where: \.isPlaying)),
                   lastProgress.duration(to: .now) > .seconds(2) {
+            watchdogTriggered = true
             throw BackendError.verificationFailed
         }
         if configured?.gain != request.gain || configured?.equalizer != request.equalizer ||

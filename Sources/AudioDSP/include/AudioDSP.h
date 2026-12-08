@@ -85,6 +85,12 @@ ADDSP *ad_io_dsp(ADIO *io);
 float ad_io_peak(ADIO *io);
 ADRecordingRing *ad_io_recording(ADIO *io);
 uint64_t ad_io_frames(ADIO *io);
+typedef struct {
+    uint64_t callbacks, invalidBuffers, timestampGaps, missingFrames, overBudget;
+    uint64_t timedCallbacks, peakRenderMicros, frames, recordingDroppedFrames;
+} ADIOHealth;
+// Independent atomic counters; not a transactional snapshot.
+bool ad_io_health(ADIO *io, ADIOHealth *health);
 bool ad_io_failed(ADIO *io);
 OSStatus ad_io_install(AudioObjectID device, ADIO *io, AudioDeviceIOProcID *token);
 OSStatus ad_io_disable_streams(AudioObjectID device, AudioDeviceIOProcID token,

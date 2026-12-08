@@ -110,6 +110,8 @@ public protocol AudioMixer: AnyObject {
     func health(_ bundleID: String) -> MixerHealth?
     func playbackPeak(_ bundleID: String) -> Double?
     func listeningMeter(_ bundleID: String) -> ListeningMeterSample?
+    func engineHealth(_ bundleID: String) -> EngineHealthSample?
+    func clearEngineHealth(_ bundleID: String)
     var recordingStatus: PlaybackRecordingStatus? { get }
     func startRecording(_ bundleID: String) throws
     func stopRecording()
@@ -119,6 +121,8 @@ public protocol AudioMixer: AnyObject {
 public extension AudioMixer {
     func playbackPeak(_ bundleID: String) -> Double? { nil }
     func listeningMeter(_ bundleID: String) -> ListeningMeterSample? { nil }
+    func engineHealth(_ bundleID: String) -> EngineHealthSample? { nil }
+    func clearEngineHealth(_ bundleID: String) {}
     var recordingStatus: PlaybackRecordingStatus? { nil }
     func startRecording(_ bundleID: String) throws { throw BackendError.unsupported }
     func stopRecording() {}

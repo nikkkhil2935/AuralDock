@@ -610,6 +610,7 @@ struct SettingsWindowView: View {
 
     private var diagnosticsSection: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
+            EngineHealthCard(viewModel: viewModel)
             AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingM) {
                     Stepper(

@@ -15,6 +15,7 @@ public struct BackendSnapshot: Sendable {
     public var sleepTimers: [String: AudioSleepTimerStatus] = [:]
     public var meetingDetection: MeetingDetectionStatus = .off
     public var observedManagedOutputs: [String: [String]] = [:]
+    public var engineHealth: [String: EngineHealthSample] = [:]
 }
 
 public enum BackendMode: Equatable, Sendable {
@@ -604,6 +605,7 @@ public final class AudioBackend {
         guard !bundleID.isEmpty else { throw BackendError.processUnavailable }
         armedApps.insert(bundleID)
         failedApps.remove(bundleID)
+        mixer?.clearEngineHealth(bundleID)
     }
 
     public func disableMixing(for bundleID: String) throws {
@@ -613,6 +615,7 @@ public final class AudioBackend {
         try mixer?.release(bundleID)
         armedApps.remove(bundleID)
         failedApps.remove(bundleID)
+        mixer?.clearEngineHealth(bundleID)
         managedOutputs.removeValue(forKey: bundleID)
         sleepTimerBook.cancel(for: bundleID)
     }
@@ -920,6 +923,9 @@ public final class AudioBackend {
                                storageNeedsAttention: storageNeedsAttention,
                                sleepTimers: sleepTimerBook.statuses(at: sleepClock()),
                                meetingDetection: meetingDetectionStatus,
-                               observedManagedOutputs: managedOutputs.filter { health[$0.key] == .rendering })
+                               observedManagedOutputs: managedOutputs.filter { health[$0.key] == .rendering },
+                               engineHealth: Dictionary(uniqueKeysWithValues: armedApps.compactMap { bundle in
+                                   mixer?.engineHealth(bundle).map { (bundle, $0) }
+                               }))
     }
 }

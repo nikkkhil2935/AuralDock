@@ -468,9 +468,20 @@ final class AudioIO {
         self.io = io
     }
 
-    var failed: Bool { ad_io_failed(io) }
-    var frames: UInt64 { ad_io_frames(io) }
-    var peak: Float { ad_io_peak(io) }
+    var failed: Bool { released || ad_io_failed(io) }
+    var frames: UInt64 { released ? 0 : ad_io_frames(io) }
+    var peak: Float { released ? 0 : ad_io_peak(io) }
+    func healthSample(sessionID: UUID, rate: Double, delay: Int, watchdog: Bool) -> EngineHealthSample? {
+        guard !released else { return nil }
+        var counters = ADIOHealth()
+        guard ad_io_health(io, &counters) else { return nil }
+        return EngineHealthSample(sessionID: sessionID, sampleRate: rate,
+            configuredDelayMS: delay, frames: counters.frames, callbacks: counters.callbacks,
+            invalidBuffers: counters.invalidBuffers, timestampGaps: counters.timestampGaps,
+            estimatedMissingFrames: counters.missingFrames, overBudget: counters.overBudget,
+            timedCallbacks: counters.timedCallbacks, peakRenderMicros: counters.peakRenderMicros,
+            recordingDroppedFrames: counters.recordingDroppedFrames, watchdogTriggered: watchdog)
+    }
     func listeningMeter(sessionID: UUID, rate: Double) -> ListeningMeterSample? {
         guard !released, enabled, !failed, let dsp = ad_io_dsp(io) else { return nil }
         var meter = ADListeningMeter(frames: 0, activeFrames: 0, limitedFrames: 0, energyMicrounits: 0, blockPeak: 0)

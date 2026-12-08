@@ -31,7 +31,7 @@ All features are individually scoped and integrated on a cumulative feature-bran
 | 25 | Audio usage statistics | Source implemented | Opt-in daily aggregates, per-app observed stream duration, default/managed output estimates, weekly charts, 7/30-day retention and reset; native verification pending |
 | 26 | Automatic application updates | Partial | Opt-in Sparkle 2.10.1 source, signed-feed and Developer ID gate, automatic/manual checks, preview channel, release preflight; signed packaging, feed publication, rollback and native validation pending |
 | 27 | Preset import and export | Source implemented | Versioned portable profiles and EQ library, JSON backup/restore as new copies, bounded validation, preview and explicit import; native verification pending |
-| 28 | Audio engine health monitoring | Partial | Existing watchdog/health; telemetry, diagnostics and recovery validation pending |
+| 28 | Audio engine health monitoring | Source implemented | Session callback/format/timestamp/budget counters, watchdog context, route availability and sanitized report; native performance and recovery verification pending |
 | 29 | Audio utility conflict detection | Pending | Public observable conflicts, uncertainty and no unauthorized termination |
 | 30 | Mixed-sample-rate multi-device routing | Pending | Resampling, independent clock drift, channel mapping and disconnect safety |
 

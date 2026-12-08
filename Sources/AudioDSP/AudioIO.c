@@ -2,6 +2,7 @@
 
 #ifdef __APPLE__
 #include <math.h>
+#include <mach/mach_time.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +20,11 @@ struct ADIO {
     _Atomic(bool) failed;
     _Atomic(float) peak;
     _Atomic(uint64_t) frames;
+    _Atomic(uint64_t) callbacks, invalidBuffers, timestampGaps, missingFrames, overBudget;
+    _Atomic(uint64_t) timedCallbacks, peakRenderMicros, timingEpoch;
+    uint64_t observedEpoch;
+    double expectedSampleTime, microsPerTick;
+    bool timestampValid;
 };
 
 ADIO *ad_io_create(double rate, unsigned mode, unsigned outputCount) {
@@ -38,6 +44,20 @@ ADIO *ad_io_create(double rate, unsigned mode, unsigned outputCount) {
     atomic_init(&io->failed, false);
     atomic_init(&io->peak, 0);
     atomic_init(&io->frames, 0);
+    atomic_init(&io->callbacks, 0);
+    atomic_init(&io->invalidBuffers, 0);
+    atomic_init(&io->timestampGaps, 0);
+    atomic_init(&io->missingFrames, 0);
+    atomic_init(&io->overBudget, 0);
+    atomic_init(&io->timedCallbacks, 0);
+    atomic_init(&io->peakRenderMicros, 0);
+    atomic_init(&io->timingEpoch, 1);
+    mach_timebase_info_data_t base;
+    if (mach_timebase_info(&base) == KERN_SUCCESS && base.denom)
+        io->microsPerTick = (double)base.numer / (double)base.denom / 1000.0;
+    if (!atomic_is_lock_free(&io->callbacks) || !atomic_is_lock_free(&io->timingEpoch)) {
+        ad_record_destroy(io->recording); ad_dsp_destroy(io->dsp); free(io); return NULL;
+    }
     return io;
 }
 
@@ -46,6 +66,7 @@ void ad_io_enable(ADIO *io, bool enabled) {
     // Invalidate even when no callbacks occur between pause and resume.
     if (!enabled) {
         atomic_store(&io->enabled, false);
+        atomic_fetch_add(&io->timingEpoch, 1);
         ad_dsp_flush_delay(io->dsp);
     } else {
         atomic_store(&io->enabled, true);
@@ -56,6 +77,55 @@ float ad_io_peak(ADIO *io) { return atomic_load(&io->peak); }
 ADRecordingRing *ad_io_recording(ADIO *io) { return io->recording; }
 uint64_t ad_io_frames(ADIO *io) { return atomic_load(&io->frames); }
 bool ad_io_failed(ADIO *io) { return atomic_load(&io->failed); }
+
+bool ad_io_health(ADIO *io, ADIOHealth *h) {
+    if (!io || !h || io->mode != mix) return false;
+    h->callbacks = atomic_load(&io->callbacks);
+    h->invalidBuffers = atomic_load(&io->invalidBuffers);
+    h->timestampGaps = atomic_load(&io->timestampGaps);
+    h->missingFrames = atomic_load(&io->missingFrames);
+    h->overBudget = atomic_load(&io->overBudget);
+    h->timedCallbacks = atomic_load(&io->timedCallbacks);
+    h->peakRenderMicros = atomic_load(&io->peakRenderMicros);
+    h->frames = atomic_load(&io->frames);
+    h->recordingDroppedFrames = io->recording ? ad_record_dropped(io->recording) : 0;
+    return true;
+}
+
+static void observe_timing(ADIO *io, const AudioTimeStamp *stamp, uint32_t frames,
+                           uint64_t start, uint64_t epoch) {
+    if (epoch != atomic_load(&io->timingEpoch)) { io->timestampValid = false; return; }
+    if (io->observedEpoch != epoch) {
+        io->timestampValid = false; io->observedEpoch = epoch;
+    }
+    if (stamp && (stamp->mFlags & kAudioTimeStampSampleTimeValid) &&
+        isfinite(stamp->mSampleTime) && fabs(stamp->mSampleTime) < 9007199254740992.0) {
+        if (io->timestampValid) {
+            double gap = stamp->mSampleTime - io->expectedSampleTime;
+            // Discontinuities (including backward jumps) are observations, not xruns.
+            if (fabs(gap) > 0.5) {
+                atomic_fetch_add(&io->timestampGaps, 1);
+                if (gap > 0.5 && gap <= io->rate * 2)
+                    atomic_fetch_add(&io->missingFrames, (uint64_t)llround(gap));
+            }
+        }
+        io->expectedSampleTime = stamp->mSampleTime + frames;
+        io->timestampValid = true;
+    } else { io->timestampValid = false; }
+
+    if (io->microsPerTick > 0) {
+        double elapsed = (double)(mach_absolute_time() - start) * io->microsPerTick;
+        if (isfinite(elapsed) && elapsed >= 0 && elapsed <= 1e9) {
+            uint64_t micros = (uint64_t)ceil(elapsed);
+            atomic_fetch_add(&io->timedCallbacks, 1);
+            if (elapsed > (double)frames * 1e6 / io->rate)
+                atomic_fetch_add(&io->overBudget, 1);
+            // The audio callback is the sole writer of this monotonic maximum.
+            if (micros > atomic_load(&io->peakRenderMicros))
+                atomic_store(&io->peakRenderMicros, micros);
+        }
+    }
+}
 
 static void silence(AudioBufferList *output) {
     if (!output) return;
@@ -107,8 +177,11 @@ static OSStatus render(AudioObjectID device, const AudioTimeStamp *now,
         silence(output);
         return noErr;
     }
+    uint64_t start = io->mode == mix ? mach_absolute_time() : 0;
+    uint64_t epoch = atomic_load(&io->timingEpoch);
     uint32_t frames = 0;
     if (io->mode == mix) {
+        atomic_fetch_add(&io->callbacks, 1);
         frames = render_mix(io, input, output);
     } else if (io->mode == meter && input) {
         silence(output);
@@ -143,10 +216,15 @@ static OSStatus render(AudioObjectID device, const AudioTimeStamp *now,
         }
     }
     if (!frames) {
+        if (io->mode == mix) {
+            atomic_fetch_add(&io->invalidBuffers, 1);
+            io->timestampValid = false;
+        }
         silence(output);
         atomic_store(&io->failed, true);
     } else {
         atomic_fetch_add(&io->frames, frames);
+        if (io->mode == mix) observe_timing(io, inputTime, frames, start, epoch);
     }
     return noErr;
 }
