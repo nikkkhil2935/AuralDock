@@ -11,6 +11,7 @@ public final class MacAudioRuntime {
     private var queued: Task<Void, Never>?
     private var listeners: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
     private var wakeObserver: (any NSObjectProtocol)?
+    private var sleepObserver: (any NSObjectProtocol)?
     private var continuation: AsyncStream<BackendSnapshot>.Continuation?
     private var snapshot: BackendSnapshot
 
@@ -58,6 +59,15 @@ public final class MacAudioRuntime {
         ) { [weak self] _ in
             Task { @MainActor in self?.scheduleRefresh() }
         }
+        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                try? self.backend.stopMicrophoneNoise()
+                self.refresh()
+            }
+        }
         refresh()
         updater = Task { [weak self] in
             while !Task.isCancelled {
@@ -90,6 +100,8 @@ public final class MacAudioRuntime {
         listeners.removeAll()
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         wakeObserver = nil
+        if let sleepObserver { NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver) }
+        sleepObserver = nil
         continuation?.finish()
         continuation = nil
     }

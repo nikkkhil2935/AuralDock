@@ -139,6 +139,53 @@ enum HAL {
 @MainActor
 final class CoreAudioHAL: AudioHardware {
     private var retainedTests: [AudioIO] = []
+    private var noiseSession: MicrophoneNoiseSession?
+    private var noiseLastStatus: MicrophoneNoiseStatus?
+    private var noiseGeneration = 0
+
+    var microphoneNoiseStatus: MicrophoneNoiseStatus? { noiseSession?.status ?? noiseLastStatus }
+
+    func startMicrophoneNoise(source: String, destination: String, strength: Double) async throws {
+        guard noiseSession == nil, retainedTests.isEmpty, (0...1).contains(strength) else { throw BackendError.testInProgress }
+        let generation = noiseGeneration
+        if microphonePermission == .undetermined { _ = await AVCaptureDevice.requestAccess(for: .audio) }
+        try Task.checkCancellation()
+        guard generation == noiseGeneration, noiseSession == nil else { throw CancellationError() }
+        guard microphonePermission == .authorized else { throw BackendError.permissionDenied }
+        let session = try MicrophoneNoiseSession(hal: self, source: source, destination: destination, strength: strength)
+        noiseSession = session
+        do { try session.start() }
+        catch {
+            session.disable()
+            noiseLastStatus = session.status
+            do { try session.close(); noiseSession = nil } catch { /* Retain callback context until teardown succeeds. */ }
+            throw error
+        }
+    }
+
+    func stopMicrophoneNoise() throws {
+        noiseGeneration += 1
+        guard let session = noiseSession else { return }
+        session.disable()
+        do {
+            try session.close()
+            noiseLastStatus = session.status
+            noiseSession = nil
+        } catch { throw BackendError.cleanupFailed }
+    }
+
+    func pollMicrophoneNoise() {
+        guard let session = noiseSession else { return }
+        if session.needsCleanup || !session.verify(hal: self) {
+            session.disable(detail: session.needsCleanup ? nil : "Microphone, route, format or audio stream changed")
+            do { try session.close(); noiseLastStatus = session.status; noiseSession = nil } catch {}
+        }
+    }
+
+    func setMicrophoneNoiseStrength(_ strength: Double) throws {
+        guard let noiseSession else { throw BackendError.unsupported }
+        try noiseSession.setStrength(strength)
+    }
 
     func inventory() throws -> Inventory {
         let devices = try indexedDevices()

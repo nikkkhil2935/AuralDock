@@ -21,6 +21,11 @@ public protocol AudioHardware: AnyObject {
     func setInputMute(_ muted: Bool, on uid: String) throws
     var microphonePermission: MicrophonePermission { get }
     func testMicrophone(_ uid: String) async throws -> Double
+    var microphoneNoiseStatus: MicrophoneNoiseStatus? { get }
+    func startMicrophoneNoise(source: String, destination: String, strength: Double) async throws
+    func stopMicrophoneNoise() throws
+    func pollMicrophoneNoise()
+    func setMicrophoneNoiseStrength(_ strength: Double) throws
     func playTestTone(_ uid: String) async throws
 }
 
@@ -48,6 +53,11 @@ public extension AudioHardware {
     func canSetInputMute(_ uid: String) -> Bool { false }
     func setInputMute(_ muted: Bool, on uid: String) throws { throw BackendError.unsupported }
     func testMicrophone(_ uid: String) async throws -> Double { throw BackendError.unsupported }
+    var microphoneNoiseStatus: MicrophoneNoiseStatus? { nil }
+    func startMicrophoneNoise(source: String, destination: String, strength: Double) async throws { throw BackendError.unsupported }
+    func stopMicrophoneNoise() throws {}
+    func pollMicrophoneNoise() {}
+    func setMicrophoneNoiseStrength(_ strength: Double) throws { throw BackendError.unsupported }
     func playTestTone(_ uid: String) async throws { throw BackendError.unsupported }
 }
 

@@ -291,6 +291,7 @@ public final class AuralDockViewModel {
     private func applySnapshot(_ next: BackendSnapshot) {
         snapshot = next
         recordingStatus = backend.recordingStatus
+        microphoneNoiseStatus = backend.microphoneNoiseStatus
         preflight = next.preflight
         incidents = backend.store.incidents(at: clock()).reversed()
         if let selected = selectedControlOutputUID,
@@ -308,6 +309,27 @@ public final class AuralDockViewModel {
     }
 
     // MARK: - Device Selection & Hardware Controls
+
+    public private(set) var microphoneNoiseStatus: MicrophoneNoiseStatus?
+    public private(set) var isStartingMicrophoneNoise = false
+
+    public func startMicrophoneNoise(source: String, destination: String, strength: Double) async {
+        guard !isStartingMicrophoneNoise, !isRunningMicTest, !isRunningToneTest else { return }
+        isStartingMicrophoneNoise = true
+        lastError = nil
+        defer { isStartingMicrophoneNoise = false; refreshNow() }
+        do { try await backend.startMicrophoneNoise(source: source, destination: destination, strength: strength) }
+        catch { lastError = DiagnosticsCopy.message(for: error) }
+    }
+
+    public func stopMicrophoneNoise() {
+        runAction { try backend.stopMicrophoneNoise() }
+        refreshNow()
+    }
+
+    public func setMicrophoneNoiseStrength(_ value: Double) {
+        runAction { try backend.setMicrophoneNoiseStrength(value) }
+    }
 
     public private(set) var recordingStatus: PlaybackRecordingStatus?
     public func startPlaybackRecording(for bundleID: String) {

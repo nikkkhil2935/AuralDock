@@ -81,6 +81,26 @@ public final class AudioBackend {
 
     public var mixerAvailable: Bool { mixer != nil }
     public var recordingStatus: PlaybackRecordingStatus? { mixer?.recordingStatus }
+    public var microphoneNoiseStatus: MicrophoneNoiseStatus? { hardware.microphoneNoiseStatus }
+
+    public func startMicrophoneNoise(source: String, destination: String, strength: Double) async throws {
+        guard mode != .bypassed, (0...1).contains(strength) else { throw BackendError.unsupported }
+        if case .paused = mode { throw BackendError.unsupported }
+        guard hardware.microphoneNoiseStatus?.capturesAudio != true else { throw BackendError.testInProgress }
+        try await runTest {
+            try await self.hardware.startMicrophoneNoise(source: source, destination: destination, strength: strength)
+        }
+    }
+
+    public func stopMicrophoneNoise() throws {
+        cancelTest?()
+        try hardware.stopMicrophoneNoise()
+    }
+
+    public func setMicrophoneNoiseStrength(_ value: Double) throws {
+        guard (0...1).contains(value) else { throw BackendError.invalidSettings }
+        try hardware.setMicrophoneNoiseStrength(value)
+    }
 
     public func startRecording(for bundleID: String) throws {
         if case .paused = mode { throw BackendError.unsupported }
@@ -115,7 +135,7 @@ public final class AudioBackend {
         let inventory = try hardware.inventory()
         guard inventory.endpoint(uid, for: .input) != nil else { throw BackendError.deviceUnavailable }
         guard hardware.canSetInputMute(uid) else { throw BackendError.unsupported }
-        if muted { cancelTest?() }
+        if muted { try stopMicrophoneNoise() }
         try hardware.setInputMute(muted, on: uid)
         guard hardware.inputIsMuted(uid) == muted else { throw BackendError.verificationFailed }
         if inventory.routes.input == uid {
@@ -126,6 +146,8 @@ public final class AudioBackend {
 
     /// One-way privacy action; never unmute another endpoint implicitly.
     public func muteConnectedMicrophones() throws -> MicrophoneMuteReport {
+        // Disable forwarding before attempting any individual hardware mute.
+        try stopMicrophoneNoise()
         let inputs = try hardware.inventory().devices.filter { $0.supports(.input) }
         var report = MicrophoneMuteReport()
         for device in inputs {
@@ -143,6 +165,7 @@ public final class AudioBackend {
 
     @discardableResult
     public func refresh(at date: Date = .now) -> BackendSnapshot {
+        hardware.pollMicrophoneNoise()
         if case let .paused(until) = mode, date >= until { mode = .active }
         do { try store.prune(at: date) } catch { storageNeedsAttention = true }
         if cleanupPending {
@@ -233,7 +256,7 @@ public final class AudioBackend {
     }
 
     public func pause(until date: Date) {
-        if mode != .bypassed { mixer?.stopRecording(); mode = .paused(until: date) }
+        if mode != .bypassed { try? stopMicrophoneNoise(); mixer?.stopRecording(); mode = .paused(until: date) }
     }
 
     private var duckingState = AudioDuckingState()
@@ -242,6 +265,7 @@ public final class AudioBackend {
         duckingState.reset()
         mode = .bypassed
         cancelTest?()
+        let micStop = Result { try hardware.stopMicrophoneNoise() }
         armedApps.removeAll()
         failedApps.removeAll()
         managedOutputs.removeAll()
@@ -255,6 +279,7 @@ public final class AudioBackend {
         cleanupPending = true
         try mixer?.releaseAll()
         cleanupPending = false
+        try micStop.get()
     }
 
     public func exitBypass() throws {
@@ -369,6 +394,7 @@ public final class AudioBackend {
     public func preflight() -> Preflight { preflight(in: try? hardware.inventory()) }
 
     public func runMicrophoneTest(on uid: String) async throws -> Double {
+        guard hardware.microphoneNoiseStatus?.capturesAudio != true else { throw BackendError.testInProgress }
         guard mode != .bypassed else { throw BackendError.unsupported }
         return try await runTest {
             do { return try await self.hardware.testMicrophone(uid) }
