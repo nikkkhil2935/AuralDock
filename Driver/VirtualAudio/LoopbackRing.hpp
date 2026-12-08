@@ -19,6 +19,7 @@ class LoopbackRing {
     std::array<Slot, Capacity> slots{};
     std::atomic<uint64_t> epoch{1};
     std::atomic<bool> enabled{false};
+    std::atomic_flag writing = ATOMIC_FLAG_INIT;
 
     static bool position(double t, size_t n, uint64_t& start) noexcept {
         if (!std::isfinite(t) || t < 0 || t >= 9007199254740992.0 ||
@@ -35,7 +36,11 @@ public:
     void write(double timestamp, const void* bytes, size_t count) noexcept {
         uint64_t start;
         if (!bytes || count % 8 || !position(timestamp,count/8,start) || !enabled.load()) return;
+        // If HAL unexpectedly overlaps mixed writes, drop the second block
+        // rather than corrupt the sequence protocol or block a callback.
+        if (writing.test_and_set(std::memory_order_acquire)) return;
         const uint64_t g = epoch.load();
+        if (!enabled.load()) { writing.clear(std::memory_order_release); return; }
         auto* src = static_cast<const unsigned char*>(bytes);
         for (size_t i=0;i<count/8;++i) {
             float f[2]; std::memcpy(f,src+i*8,8);
@@ -46,6 +51,7 @@ public:
             slot.stereo.store(bits); slot.frame.store(start+i); slot.generation.store(g);
             slot.sequence.fetch_add(1);
         }
+        writing.clear(std::memory_order_release);
     }
     void read(double timestamp, void* bytes, size_t count) noexcept {
         if (!bytes) return;

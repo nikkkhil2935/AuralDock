@@ -19,6 +19,7 @@ public enum MicrophoneNoisePolicy {
     public static func allows(source: Endpoint, destination: Endpoint, routes: Routes) -> Bool {
         source.supports(.input) && [.builtIn, .usb, .wired, .bluetooth].contains(source.transport) &&
         destination.supports(.input) && destination.supports(.output) &&
-        destination.transport == .virtual && source.id != destination.id && routes.output != destination.id
+        destination.transport == .virtual && destination.id != VirtualDevicePolicy.cableUID &&
+        source.id != destination.id && routes.output != destination.id
     }
 }
