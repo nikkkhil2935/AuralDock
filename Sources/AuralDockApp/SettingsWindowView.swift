@@ -554,6 +554,13 @@ struct SettingsWindowView: View {
                     set: { enabled in viewModel.updatePreferences { $0.notchEnabled = enabled } }
                 ))
 
+                Toggle("Show AirPods battery readings", isOn: Binding(
+                    get: { viewModel.preferences.airPodsBatteryEnabled == true },
+                    set: { enabled in viewModel.updatePreferences { $0.airPodsBatteryEnabled = enabled } }
+                ))
+                Text("Connected-device battery readings are refreshed locally. Detailed levels and charging state may be unavailable.")
+                    .font(.caption).foregroundStyle(.secondary)
+
                 Toggle("Show Music and Spotify playback controls", isOn: Binding(
                     get: { viewModel.preferences.smartNotchMediaEnabled == true },
                     set: { enabled in viewModel.updatePreferences { $0.smartNotchMediaEnabled = enabled } }

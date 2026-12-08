@@ -56,7 +56,7 @@ struct AirPodsBatteryCard: View {
                             Text("No unambiguous connected AirPods readings found.").font(.caption).foregroundStyle(.secondary)
                         }
                         ForEach(report.devices) { device in AirPodsBatteryRow(device: device) }
-                        Text("Last queried \(report.sampledAt, style: .relative) ago")
+                        Text("Last query: \(report.sampledAt, style: .time)")
                             .font(.caption2).foregroundStyle(.secondary)
                     } else {
                         Text(viewModel.airPodsBatteryRefreshing ? "Reading macOS Bluetooth report…" : "Battery report unavailable.")

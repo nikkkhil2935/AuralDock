@@ -55,14 +55,17 @@ struct NotchHostView: View {
                         MainPanelView(viewModel: viewModel, isNotchHosted: true,
                                       onOpenSettings: onOpenSettings, onClose: { onSetExpanded(false) }, onQuit: onQuit)
                     } else {
-                        SmartNotchDeck(viewModel: viewModel, media: media, peaks: peaks,
-                                       output: sampledOutputUID == viewModel.currentOutputEndpoint?.id ? output : nil,
-                                       micMuted: sampledInputUID == viewModel.currentInputEndpoint?.id ? micMuted : nil,
-                                       onOpenSettings: { onOpenSettings(.notch) })
-                        if viewModel.preferences.airPodsBatteryEnabled == true, let device = viewModel.activeAirPodsBattery {
-                            AirPodsBatteryRow(device: device).padding(.horizontal, 14).padding(.vertical, 4)
+                        ScrollView {
+                            VStack(spacing: 4) {
+                                SmartNotchDeck(viewModel: viewModel, media: media, peaks: peaks,
+                                               output: sampledOutputUID == viewModel.currentOutputEndpoint?.id ? output : nil,
+                                               micMuted: sampledInputUID == viewModel.currentInputEndpoint?.id ? micMuted : nil,
+                                               onOpenSettings: { onOpenSettings(.notch) })
+                                if viewModel.preferences.airPodsBatteryEnabled == true, let device = viewModel.activeAirPodsBattery {
+                                    AirPodsBatteryRow(device: device).padding(.horizontal, 14).padding(.vertical, 4)
+                                }
+                            }
                         }
-                        Spacer(minLength: 0)
                     }
                 }
                 .frame(maxHeight: .infinity, alignment: .top)

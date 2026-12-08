@@ -103,7 +103,7 @@ public final class AuralDockViewModel {
         }
         guard let report else { airPodsBatteryReport = nil; return }
         airPodsBatteryReport = report
-        if preferences.airPodsLowBatteryWarnings == true {
+        if preferences.airPodsLowBatteryWarnings == true, !preferences.quietNotifications {
             let warnings = batteryWarningState.evaluate(report.devices)
             if let warning = warnings.first {
                 showToast(title: "Headphone battery low", detail: "\(warning.name) · \(warning.percent)% (reported by macOS)")
