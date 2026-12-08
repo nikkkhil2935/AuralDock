@@ -76,7 +76,7 @@ public struct ListeningHistory: Sendable {
         var summary = summaries[bundle] ?? ListeningSummary()
         let previous = baselines.updateValue(sample, forKey: bundle)
         defer { summaries[bundle] = summary }
-        summary.latestPeak = sample.blockPeak
+        summary.latestPeak = sample.frames > 0 ? sample.blockPeak : nil
         guard let previous, previous.sessionID == sample.sessionID, previous.rate == sample.rate,
               sample.frames >= previous.frames, sample.activeFrames >= previous.activeFrames,
               sample.limitedFrames >= previous.limitedFrames, sample.energyMicrounits >= previous.energyMicrounits else {

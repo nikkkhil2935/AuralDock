@@ -298,6 +298,33 @@ struct AudioBackendTests {
         #expect(hardware.routes.output == "bt")
     }
 
+    @Test func listeningLimitIsOptInAndDoesNotOverwriteUserVolume() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store, mixer: mixer)
+        let bundle = "example.player"
+        let limit = ListeningLimit(enabled: true, peakDBFS: -18)
+        var settings = store.settings
+        settings.profiles[0].appMixes[bundle] = AppMix(gain: 0.4, listeningLimit: limit)
+        try backend.updateSettings(settings)
+        backend.refresh()
+        #expect(mixer.requests[bundle] == nil)
+        #expect(backend.managedListeningMeter(for: bundle) == nil)
+        try backend.enableMixing(for: bundle)
+        backend.refresh()
+        #expect(mixer.requests[bundle]?.listeningLimit == limit)
+        #expect(mixer.requests[bundle]?.gain == 0.4)
+        settings.profiles[0].appMixes[bundle]?.muted = true
+        try backend.updateSettings(settings)
+        backend.refresh()
+        #expect(mixer.requests[bundle]?.gain == 0)
+        #expect(mixer.requests[bundle]?.listeningLimit == limit)
+        try backend.emergencyBypass()
+        #expect(mixer.requests.isEmpty)
+        #expect(backend.managedListeningMeter(for: bundle) == nil)
+    }
+
     @Test func monoAudioRequiresArmedMixerAndPreservesBalanceAndMute() throws {
         let hardware = TestHAL()
         let mixer = TestMixer()

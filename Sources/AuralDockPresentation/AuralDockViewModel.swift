@@ -869,8 +869,13 @@ public final class AuralDockViewModel {
 
     public private(set) var listeningHistory = ListeningHistory()
     private var lastListeningWarning: Date?
+    private var listeningProfileID: String?
 
     private func updateListeningHistory(_ next: BackendSnapshot) {
+        if listeningProfileID != next.profile.id {
+            listeningHistory.reset()
+            listeningProfileID = next.profile.id
+        }
         let enabled = Set(next.profile.appMixes.filter { $0.value.listeningLimit?.enabled == true }.map(\.key))
         listeningHistory.retain(enabled)
         guard next.mode != .bypassed else { listeningHistory.disconnect(); return }
