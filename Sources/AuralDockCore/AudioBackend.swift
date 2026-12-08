@@ -789,7 +789,8 @@ public final class AudioBackend {
                                              normalization: mix.normalization ?? .off, spatial: mix.spatial ?? .off,
                                              bassEnhancement: mix.bassEnhancement ?? .off,
                                              stereoBalance: mix.stereoBalance ?? .center, monoAudio: mix.monoAudio ?? .off,
-                                             listeningLimit: mix.listeningLimit ?? .off))
+                                             listeningLimit: mix.listeningLimit ?? .off,
+                                             audioDelay: mix.audioDelay ?? .off))
                 if mixer.health(bundle) == .failed { throw BackendError.verificationFailed }
                 managedOutputs[bundle] = destinations
             } catch {

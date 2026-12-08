@@ -535,6 +535,10 @@ final class AudioIO {
         guard request.listeningLimit.isValid,
               ad_dsp_set_listening_limit(dsp, request.listeningLimit.enabled,
                                         Float(request.listeningLimit.peakDBFS)) else { throw BackendError.invalidSettings }
+        guard request.audioDelay.isValid,
+              ad_dsp_set_delay(dsp, UInt32(request.audioDelay.milliseconds)) else {
+            throw BackendError.unsupported
+        }
         ad_dsp_set_boosted_gain(dsp, Float(request.gain))
     }
 

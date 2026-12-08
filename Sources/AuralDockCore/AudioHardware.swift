@@ -94,6 +94,7 @@ public struct MixerRequest: Equatable, Sendable {
     public var stereoBalance: StereoBalance = .center
     public var monoAudio: MonoAudio = .off
     public var listeningLimit: ListeningLimit = .off
+    public var audioDelay: AudioDelay = .off
 }
 
 public enum MixerHealth: String, Sendable {

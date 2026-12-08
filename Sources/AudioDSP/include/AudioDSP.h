@@ -39,6 +39,10 @@ typedef struct {
 } ADListeningMeter;
 bool ad_dsp_set_listening_limit(ADDSP *dsp, bool enabled, float peakDBFS);
 bool ad_dsp_listening_meter(ADDSP *dsp, ADListeningMeter *meter);
+// Positive playback delay in whole milliseconds (0...1000).
+bool ad_dsp_set_delay(ADDSP *dsp, uint32_t milliseconds);
+// Request logical invalidation of buffered audio; safe from the control thread.
+void ad_dsp_flush_delay(ADDSP *dsp);
 void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames);
 
 // Single producer (audio callback), single consumer (control thread).

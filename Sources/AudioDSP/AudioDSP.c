@@ -31,6 +31,12 @@ struct ADDSP {
     _Atomic(uint32_t) balanceTarget;
     _Atomic(uint32_t) monoTarget;
     _Atomic(uint32_t) listeningTarget;
+    _Atomic(uint32_t) delayTarget, delayEpoch;
+    uint32_t delaySeenEpoch;
+    size_t delayCapacity, delayFrames, delayWrite, delayValid;
+    float *delaySamples;
+    unsigned delayFade, delayFadeLength;
+    bool delayWasMuted;
     _Atomic(uint64_t) listeningVersion, listeningFrames, listeningActive, listeningLimited, listeningEnergy;
     _Atomic(float) listeningPeak;
     // Stereo-to-stereo matrix, row major; identity by default.
@@ -65,6 +71,13 @@ ADDSP *ad_dsp_create(double sampleRate) {
     ADDSP *dsp = calloc(1, sizeof(*dsp));
     if (!dsp) return NULL;
     dsp->sampleRate = sampleRate;
+    // Reserve at most 1,536,008 bytes at 192 kHz. No callback allocation.
+    dsp->delayCapacity = (size_t)ceil(sampleRate) + 1;
+    dsp->delaySamples = calloc(dsp->delayCapacity * 2, sizeof(float));
+    // A failed optional allocation disables nonzero delay, not the mixer.
+    dsp->delayFadeLength = (unsigned)fmax(1, sampleRate * 0.005);
+    atomic_init(&dsp->delayTarget, 0);
+    atomic_init(&dsp->delayEpoch, 0);
     dsp->rampFrames = (unsigned)(sampleRate * 0.025);
     dsp->limiterGain = 1;
     dsp->limiterRelease = (float)(1 - exp(-1 / (sampleRate * 0.05)));
@@ -112,14 +125,15 @@ ADDSP *ad_dsp_create(double sampleRate) {
         atomic_init(&dsp->parameters[i], value);
         dsp->current.values[i] = value;
     }
-    if (!atomic_is_lock_free(&dsp->parameters[0]) || !atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version) || !atomic_is_lock_free(&dsp->voiceTarget) || !atomic_is_lock_free(&dsp->normalizationTarget) || !atomic_is_lock_free(&dsp->spatialTarget) || !atomic_is_lock_free(&dsp->bassTarget) || !atomic_is_lock_free(&dsp->balanceTarget) || !atomic_is_lock_free(&dsp->monoTarget) || !atomic_is_lock_free(&dsp->listeningTarget) || !atomic_is_lock_free(&dsp->listeningVersion) || !atomic_is_lock_free(&dsp->listeningFrames) || !atomic_is_lock_free(&dsp->listeningActive) || !atomic_is_lock_free(&dsp->listeningLimited) || !atomic_is_lock_free(&dsp->listeningEnergy) || !atomic_is_lock_free(&dsp->listeningPeak)) {
+    if (!atomic_is_lock_free(&dsp->parameters[0]) || !atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version) || !atomic_is_lock_free(&dsp->voiceTarget) || !atomic_is_lock_free(&dsp->normalizationTarget) || !atomic_is_lock_free(&dsp->spatialTarget) || !atomic_is_lock_free(&dsp->bassTarget) || !atomic_is_lock_free(&dsp->balanceTarget) || !atomic_is_lock_free(&dsp->monoTarget) || !atomic_is_lock_free(&dsp->listeningTarget) || !atomic_is_lock_free(&dsp->listeningVersion) || !atomic_is_lock_free(&dsp->listeningFrames) || !atomic_is_lock_free(&dsp->listeningActive) || !atomic_is_lock_free(&dsp->listeningLimited) || !atomic_is_lock_free(&dsp->listeningEnergy) || !atomic_is_lock_free(&dsp->listeningPeak) || !atomic_is_lock_free(&dsp->delayTarget) || !atomic_is_lock_free(&dsp->delayEpoch)) {
+        free(dsp->delaySamples);
         free(dsp);
         return NULL;
     }
     return dsp;
 }
 
-void ad_dsp_destroy(ADDSP *dsp) { free(dsp); }
+void ad_dsp_destroy(ADDSP *dsp) { if (dsp) { free(dsp->delaySamples); free(dsp); } }
 
 void ad_dsp_set_gain(ADDSP *dsp, float gain) {
     ad_dsp_set_boosted_gain(dsp, isfinite(gain) ? fminf(gain, 1) : 0);
@@ -504,6 +518,49 @@ bool ad_dsp_listening_meter(ADDSP *dsp, ADListeningMeter *meter) {
     return false;
 }
 
+bool ad_dsp_set_delay(ADDSP *dsp, uint32_t milliseconds) {
+    if (!dsp || milliseconds > 1000 || (milliseconds && !dsp->delaySamples)) return false;
+    atomic_store_explicit(&dsp->delayTarget, milliseconds, memory_order_relaxed);
+    return true;
+}
+
+void ad_dsp_flush_delay(ADDSP *dsp) {
+    if (dsp) atomic_fetch_add_explicit(&dsp->delayEpoch, 1, memory_order_release);
+}
+
+static void reset_delay(ADDSP *dsp) {
+    // O(1) invalidation: stale slots cannot be read until overwritten.
+    dsp->delayWrite = 0;
+    dsp->delayValid = 0;
+    dsp->delayFade = dsp->delayFadeLength;
+}
+
+static void delay_frame(ADDSP *dsp, float x[2], bool muted) {
+    if (muted) {
+        if (dsp->delayFrames) x[0] = x[1] = 0;
+        return;
+    }
+    if (!dsp->delayFrames) return;
+    size_t write = dsp->delayWrite;
+    float l = x[0], r = x[1];
+    if (dsp->delayValid < dsp->delayFrames) {
+        x[0] = x[1] = 0;
+        ++dsp->delayValid;
+    } else {
+        size_t read = (write + dsp->delayCapacity - dsp->delayFrames) % dsp->delayCapacity;
+        float fade = 1;
+        if (dsp->delayFade) {
+            fade = 1 - (float)dsp->delayFade / (float)dsp->delayFadeLength;
+            --dsp->delayFade;
+        }
+        x[0] = dsp->delaySamples[read * 2] * fade;
+        x[1] = dsp->delaySamples[read * 2 + 1] * fade;
+    }
+    dsp->delaySamples[write * 2] = l;
+    dsp->delaySamples[write * 2 + 1] = r;
+    dsp->delayWrite = (write + 1) % dsp->delayCapacity;
+}
+
 void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames) {
     read_parameters(dsp);
     read_mono(dsp);
@@ -541,6 +598,16 @@ void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames)
         dsp->channelRampFrames = dsp->rampFrames;
     }
     float target = atomic_load_explicit(&dsp->targetGain, memory_order_relaxed);
+    uint32_t epoch = atomic_load_explicit(&dsp->delayEpoch, memory_order_acquire);
+    size_t requestedDelay = (size_t)llround(dsp->sampleRate *
+        (double)atomic_load_explicit(&dsp->delayTarget, memory_order_relaxed) / 1000);
+    bool muted = target == 0;
+    if (epoch != dsp->delaySeenEpoch || requestedDelay != dsp->delayFrames || muted != dsp->delayWasMuted) {
+        dsp->delaySeenEpoch = epoch;
+        dsp->delayFrames = requestedDelay;
+        dsp->delayWasMuted = muted;
+        reset_delay(dsp);
+    }
     if (dsp->gainDestination != target) {
         dsp->gainDestination = target;
         dsp->gainFrames = dsp->rampFrames;
@@ -551,6 +618,8 @@ void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames)
             float value = input[frame * 2 + channel];
             stereo[channel] = isfinite(value) ? fmaxf(-1, fminf(1, value)) : 0;
         }
+        // Delay raw sanitized stereo before all effects, gain and final ceiling.
+        delay_frame(dsp, stereo, muted);
         if (voiceStrength > 0 || dsp->voiceBassCut != 0 || dsp->voicePresence != 0 ||
             dsp->voiceTrebleCut != 0 || dsp->voiceSideCut != 0 || dsp->voiceReduction != 0) {
             voice_frame(dsp, stereo, voiceMode, voiceStrength);

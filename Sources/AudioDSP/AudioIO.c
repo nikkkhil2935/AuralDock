@@ -42,7 +42,15 @@ ADIO *ad_io_create(double rate, unsigned mode, unsigned outputCount) {
 }
 
 void ad_io_destroy(ADIO *io) { ad_record_destroy(io->recording); ad_dsp_destroy(io->dsp); free(io); }
-void ad_io_enable(ADIO *io, bool enabled) { atomic_store(&io->enabled, enabled); }
+void ad_io_enable(ADIO *io, bool enabled) {
+    // Invalidate even when no callbacks occur between pause and resume.
+    if (!enabled) {
+        atomic_store(&io->enabled, false);
+        ad_dsp_flush_delay(io->dsp);
+    } else {
+        atomic_store(&io->enabled, true);
+    }
+}
 ADDSP *ad_io_dsp(ADIO *io) { return io->dsp; }
 float ad_io_peak(ADIO *io) { return atomic_load(&io->peak); }
 ADRecordingRing *ad_io_recording(ADIO *io) { return io->recording; }
