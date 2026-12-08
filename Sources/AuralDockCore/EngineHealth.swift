@@ -62,9 +62,16 @@ public struct EngineHealthReport: Codable, Sendable {
         storageNeedsAttention = snapshot.storageNeedsAttention
         inputAvailable = snapshot.preflight.inputAvailable
         outputAvailable = snapshot.preflight.outputAvailable
-        sessions = snapshot.mixer.keys.sorted().prefix(256).compactMap { key in
+        let rows = snapshot.mixer.keys.compactMap { key in
             snapshot.mixer[key].map { Session(state: $0, sample: snapshot.engineHealth[key]) }
         }
+        // Sort on anonymous metrics, not identifiers, so row order does not leak bundle ordering.
+        sessions = Array(rows.sorted { a, b in
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+            let first = (try? encoder.encode(a)) ?? Data()
+            let second = (try? encoder.encode(b)) ?? Data()
+            return first.lexicographicallyPrecedes(second)
+        }.prefix(256))
     }
     public func encode() throws -> Data {
         let encoder = JSONEncoder()

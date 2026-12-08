@@ -44,9 +44,9 @@ struct EngineHealthCard: View {
                             metric("Estimated short forward-gap frames", String(sample.estimatedMissingFrames))
                             metric("Over-budget callbacks", "\(sample.overBudget) / \(sample.timedCallbacks)")
                             metric("Peak callback time", sample.peakRenderMS.map { String(format: "%.3f ms", $0) } ?? "Unavailable")
-                            metric("Recording ring dropped frames", String(sample.recordingDroppedFrames))
+                            metric("Recording ring dropped frames (last recording)", String(sample.recordingDroppedFrames))
                             if sample.watchdogTriggered {
-                                Text("Watchdog stopped a stalled session.").font(.caption).foregroundStyle(.orange)
+                                Text("Watchdog detected a stalled session.").font(.caption).foregroundStyle(.orange)
                             }
                         } else { Text("Session telemetry unavailable.").font(.caption2).foregroundStyle(.secondary) }
                         if snapshot.mixer[bundle] == .failed {

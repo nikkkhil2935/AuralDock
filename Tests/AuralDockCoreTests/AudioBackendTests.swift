@@ -68,6 +68,9 @@ private final class TestMixer: AudioMixer {
     var requests: [String: MixerRequest] = [:]
     var paused: Set<String> = []
     var failApplyFor: Set<String> = []
+    var healthSamples: [String: EngineHealthSample] = [:]
+    func engineHealth(_ bundleID: String) -> EngineHealthSample? { healthSamples[bundleID] }
+    func clearEngineHealth(_ bundleID: String) { healthSamples.removeValue(forKey: bundleID) }
     func apply(_ request: MixerRequest) throws {
         if failApplyFor.contains(request.bundleID) { throw BackendError.verificationFailed }
         requests[request.bundleID] = request
@@ -76,6 +79,7 @@ private final class TestMixer: AudioMixer {
     func suspend(_ bundleID: String) { paused.insert(bundleID) }
     func release(_ bundleID: String) throws {
         requests.removeValue(forKey: bundleID)
+        healthSamples.removeValue(forKey: bundleID)
         paused.remove(bundleID)
     }
     func releaseAll() throws { requests.removeAll(); paused.removeAll() }
@@ -360,6 +364,31 @@ struct AudioBackendTests {
         #expect(backend.refresh().meetingDetection.phase == .off)
         #expect(!backend.meetingMode)
         #expect(mixer.requests.isEmpty)
+    }
+
+    @Test func engineHealthRetainedOnFailedReleaseAndClearedOnRearm() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        let backend = AudioBackend(hardware: hardware, store: try LocalStore(), mixer: mixer)
+        let bundle = "example.player"
+        #expect(backend.refresh().engineHealth.isEmpty)
+        try backend.enableMixing(for: bundle)
+        let id = UUID()
+        let sample = EngineHealthSample(sessionID: id, sampleRate: 48000, configuredDelayMS: 100,
+            frames: 512, callbacks: 2, invalidBuffers: 1, timestampGaps: 0,
+            estimatedMissingFrames: 0, overBudget: 0, timedCallbacks: 1,
+            peakRenderMicros: 200, recordingDroppedFrames: 0, watchdogTriggered: true)
+        mixer.healthSamples[bundle] = sample
+        #expect(backend.refresh().engineHealth[bundle] == sample)
+        mixer.failApplyFor.insert(bundle)
+        let failure = backend.refresh()
+        #expect(failure.mixer[bundle] == .failed)
+        #expect(failure.engineHealth[bundle] == sample)
+        mixer.failApplyFor.remove(bundle)
+        try backend.enableMixing(for: bundle)
+        #expect(backend.refresh().engineHealth[bundle] == nil)
+        try backend.emergencyBypass()
+        #expect(backend.refresh().engineHealth.isEmpty)
     }
 
     @Test func audioDelayRequiresArmedAppAndPreservesGainAndMute() throws {

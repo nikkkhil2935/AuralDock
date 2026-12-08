@@ -62,6 +62,7 @@ public final class AudioBackend {
     private var armedApps: Set<String> = []
     private var sleepTimerBook = AudioSleepTimerBook()
     private let sleepClock: () -> ContinuousClock.Instant
+    private var failedHealth: [String: EngineHealthSample] = [:]
     private var failedApps: Set<String> = []
     private var managedOutputs: [String: [String]] = [:]
     private var restoreOutputUID: String?
@@ -317,6 +318,7 @@ public final class AudioBackend {
         let micStop = Result { try hardware.stopMicrophoneNoise() }
         armedApps.removeAll()
         failedApps.removeAll()
+        failedHealth.removeAll()
         managedOutputs.removeAll()
         restoreOutputUID = nil
         pending.removeAll()
@@ -606,6 +608,7 @@ public final class AudioBackend {
         armedApps.insert(bundleID)
         failedApps.remove(bundleID)
         mixer?.clearEngineHealth(bundleID)
+        failedHealth.removeValue(forKey: bundleID)
     }
 
     public func disableMixing(for bundleID: String) throws {
@@ -616,6 +619,7 @@ public final class AudioBackend {
         armedApps.remove(bundleID)
         failedApps.remove(bundleID)
         mixer?.clearEngineHealth(bundleID)
+        failedHealth.removeValue(forKey: bundleID)
         managedOutputs.removeValue(forKey: bundleID)
         sleepTimerBook.cancel(for: bundleID)
     }
@@ -876,6 +880,7 @@ public final class AudioBackend {
                 if mixer.health(bundle) == .failed { throw BackendError.verificationFailed }
                 managedOutputs[bundle] = destinations
             } catch {
+                if let sample = mixer.engineHealth(bundle) { failedHealth[bundle] = sample }
                 mixer.suspend(bundle)
                 failedApps.insert(bundle)
                 // Fail open only when no mute was requested and the intended route is still the system route.
@@ -925,7 +930,7 @@ public final class AudioBackend {
                                meetingDetection: meetingDetectionStatus,
                                observedManagedOutputs: managedOutputs.filter { health[$0.key] == .rendering },
                                engineHealth: Dictionary(uniqueKeysWithValues: armedApps.compactMap { bundle in
-                                   mixer?.engineHealth(bundle).map { (bundle, $0) }
+                                   (failedHealth[bundle] ?? mixer?.engineHealth(bundle)).map { (bundle, $0) }
                                }))
     }
 }
