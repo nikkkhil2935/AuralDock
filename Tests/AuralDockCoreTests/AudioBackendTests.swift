@@ -67,7 +67,9 @@ private final class TestHAL: AudioHardware {
 private final class TestMixer: AudioMixer {
     var requests: [String: MixerRequest] = [:]
     var paused: Set<String> = []
+    var failApplyFor: Set<String> = []
     func apply(_ request: MixerRequest) throws {
+        if failApplyFor.contains(request.bundleID) { throw BackendError.verificationFailed }
         requests[request.bundleID] = request
         paused.remove(request.bundleID)
     }
@@ -296,6 +298,83 @@ struct AudioBackendTests {
         hardware.routes.output = "bt"
         #expect(throws: BackendError.staleObservation) { try backend.undoProfile() }
         #expect(hardware.routes.output == "bt")
+    }
+
+    @Test func sleepTimerFadesCurrentGainAndHoldsWithoutSavingMute() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        let store = try LocalStore()
+        var instant = ContinuousClock.now
+        let backend = AudioBackend(hardware: hardware, store: store, mixer: mixer, sleepClock: { instant })
+        let bundle = "example.player"
+        let config = AudioSleepTimerConfiguration(durationSeconds: 60, fadeSeconds: 30)
+        var settings = store.settings
+        settings.profiles[0].appMixes[bundle] = AppMix(gain: 0.8)
+        try backend.updateSettings(settings)
+        #expect(throws: BackendError.self) { try backend.startSleepTimer(for: bundle, configuration: config) }
+        try backend.enableMixing(for: bundle)
+        backend.refresh()
+        try backend.startSleepTimer(for: bundle, configuration: config)
+        #expect(backend.refresh().sleepTimers[bundle]?.phase == .countingDown)
+        instant = instant.advanced(by: .seconds(45))
+        #expect(backend.refresh().sleepTimers[bundle]?.phase == .fading)
+        #expect(abs((mixer.requests[bundle]?.gain ?? -1) - 0.4) < 0.000001)
+        settings.profiles[0].appMixes[bundle]?.gain = 0.6
+        try backend.updateSettings(settings)
+        backend.refresh()
+        #expect(abs((mixer.requests[bundle]?.gain ?? -1) - 0.3) < 0.000001)
+        instant = instant.advanced(by: .seconds(20))
+        #expect(backend.refresh().sleepTimers[bundle]?.phase == .held)
+        #expect(mixer.requests[bundle]?.gain == 0)
+        #expect(store.settings.activeProfile?.appMixes[bundle]?.muted == false)
+        #expect(store.settings.activeProfile?.appMixes[bundle]?.gain == 0.6)
+        backend.cancelSleepTimer(for: bundle)
+        #expect(backend.refresh().sleepTimers.isEmpty)
+        #expect(mixer.requests[bundle]?.gain == 0.6)
+    }
+
+    @Test func sleepTimerDeadlineSurvivesPauseAndRouteLoss() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        var instant = ContinuousClock.now
+        let backend = AudioBackend(hardware: hardware, store: try LocalStore(), mixer: mixer, sleepClock: { instant })
+        let bundle = "example.player"
+        try backend.enableMixing(for: bundle)
+        let wall = Date()
+        backend.refresh(at: wall)
+        try backend.startSleepTimer(for: bundle, configuration: AudioSleepTimerConfiguration(durationSeconds: 60, fadeSeconds: 10))
+        backend.pause(until: wall.addingTimeInterval(300))
+        instant = instant.advanced(by: .seconds(90))
+        #expect(backend.refresh(at: wall.addingTimeInterval(90)).sleepTimers[bundle]?.phase == .held)
+        #expect(mixer.paused.contains(bundle))
+        hardware.unknown = true
+        #expect(backend.refresh(at: wall.addingTimeInterval(100)).sleepTimers[bundle]?.phase == .held)
+        hardware.unknown = false
+        #expect(backend.refresh(at: wall.addingTimeInterval(301)).sleepTimers[bundle]?.phase == .held)
+        #expect(mixer.requests[bundle]?.gain == 0)
+        try backend.disableMixing(for: bundle)
+        #expect(backend.refresh().sleepTimers.isEmpty)
+    }
+
+    @Test func sleepTimerFailureDoesNotDeliberatelyReleaseTapAndBypassClearsHold() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        var instant = ContinuousClock.now
+        let backend = AudioBackend(hardware: hardware, store: try LocalStore(), mixer: mixer, sleepClock: { instant })
+        let bundle = "example.player"
+        try backend.enableMixing(for: bundle)
+        backend.refresh()
+        try backend.startSleepTimer(for: bundle, configuration: AudioSleepTimerConfiguration(durationSeconds: 60, fadeSeconds: 0))
+        instant = instant.advanced(by: .seconds(61))
+        mixer.failApplyFor.insert(bundle)
+        let snapshot = backend.refresh()
+        #expect(snapshot.sleepTimers[bundle]?.phase == .held)
+        #expect(snapshot.mixer[bundle] == .failed)
+        #expect(mixer.requests[bundle] != nil)
+        #expect(mixer.paused.contains(bundle))
+        try backend.emergencyBypass()
+        #expect(backend.refresh().sleepTimers.isEmpty)
+        #expect(mixer.requests.isEmpty)
     }
 
     @Test func listeningLimitIsOptInAndDoesNotOverwriteUserVolume() throws {
