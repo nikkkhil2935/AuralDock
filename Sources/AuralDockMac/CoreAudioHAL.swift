@@ -444,6 +444,9 @@ final class AudioIO {
         guard request.voiceClarity.isValid,
               ad_dsp_set_voice_clarity(dsp, request.voiceClarity.mode.rawValue,
                                        Float(request.voiceClarity.strength)) else { throw BackendError.invalidSettings }
+        guard request.normalization.isValid,
+              ad_dsp_set_normalization(dsp, request.normalization.enabled,
+                                       Float(request.normalization.targetDBFS)) else { throw BackendError.invalidSettings }
         ad_dsp_set_boosted_gain(dsp, Float(request.gain))
     }
 

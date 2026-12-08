@@ -24,6 +24,9 @@ struct ADDSP {
     _Atomic(float) targetGain;
     // Packed mode and strength are published atomically by the control thread.
     _Atomic(uint32_t) voiceTarget;
+    _Atomic(uint32_t) normalizationTarget;
+    float normEnergy, normGain, normBlend;
+    float normMeterAttack, normMeterRelease, normGainAttack, normGainRelease;
     float voiceLow[2], voiceHigh[2];
     float voiceLowAlpha, voiceHighAlpha;
     float voiceAttack, voiceRelease, voiceSmoothing;
@@ -46,6 +49,12 @@ ADDSP *ad_dsp_create(double sampleRate) {
     dsp->limiterRelease = (float)(1 - exp(-1 / (sampleRate * 0.05)));
     atomic_init(&dsp->targetGain, 0);
     atomic_init(&dsp->voiceTarget, 0);
+    atomic_init(&dsp->normalizationTarget, 0);
+    dsp->normGain = 1;
+    dsp->normMeterAttack = (float)(1 - exp(-1 / (sampleRate * 0.075)));
+    dsp->normMeterRelease = (float)(1 - exp(-1 / (sampleRate * 0.6)));
+    dsp->normGainAttack = (float)(1 - exp(-1 / (sampleRate * 0.06)));
+    dsp->normGainRelease = (float)(1 - exp(-1 / (sampleRate * 1.2)));
     dsp->voiceLowAlpha = (float)(1 - exp(-2 * pi * 180 / sampleRate));
     dsp->voiceHighAlpha = (float)(1 - exp(-2 * pi * 4400 / sampleRate));
     dsp->voiceAttack = (float)(1 - exp(-1 / (sampleRate * 0.004)));
@@ -58,7 +67,7 @@ ADDSP *ad_dsp_create(double sampleRate) {
         atomic_init(&dsp->parameters[i], value);
         dsp->current.values[i] = value;
     }
-    if (!atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version) || !atomic_is_lock_free(&dsp->voiceTarget)) {
+    if (!atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version) || !atomic_is_lock_free(&dsp->voiceTarget) || !atomic_is_lock_free(&dsp->normalizationTarget)) {
         free(dsp);
         return NULL;
     }
@@ -237,11 +246,46 @@ static void voice_frame(ADDSP *dsp, float x[2], uint32_t mode, float strength) {
     x[1] = (x[1] + bandSide) * dsp->voiceGate;
 }
 
+bool ad_dsp_set_normalization(ADDSP *dsp, bool enabled, float targetDBFS) {
+    if (!dsp || !isfinite(targetDBFS) || targetDBFS < -30 || targetDBFS > -12) return false;
+    uint32_t target = (uint32_t)lroundf((targetDBFS + 30) * 100);
+    atomic_store_explicit(&dsp->normalizationTarget, enabled ? 0x80000000u | target : 0, memory_order_relaxed);
+    return true;
+}
+
+// Stereo-linked RMS leveler: bounded gain, silence gate, no lookahead or allocation.
+// Runs before the user volume and final limiter so a muted app remains muted.
+static void normalize_frame(ADDSP *dsp, float x[2], bool enabled, float target) {
+    dsp->normBlend += ((enabled ? 1.0f : 0.0f) - dsp->normBlend) * dsp->voiceSmoothing;
+    if (!enabled && dsp->normBlend < 0.00001f) {
+        dsp->normBlend = dsp->normEnergy = 0;
+        dsp->normGain = 1;
+        return;
+    }
+    float energy = 0.5f * (x[0] * x[0] + x[1] * x[1]);
+    dsp->normEnergy += (energy - dsp->normEnergy) *
+        (energy > dsp->normEnergy ? dsp->normMeterAttack : dsp->normMeterRelease);
+    // Do not amplify silence or very quiet background noise. Max boost +6 dB,
+    // attenuation up to -12 dB, with slower recovery to avoid pumping.
+    float desired = 1;
+    if (enabled && dsp->normEnergy > 0.0001f) {
+        desired = fminf(2, fmaxf(0.25f, target / sqrtf(dsp->normEnergy)));
+    }
+    dsp->normGain += (desired - dsp->normGain) *
+        (desired < dsp->normGain ? dsp->normGainAttack : dsp->normGainRelease);
+    float gain = 1 + (dsp->normGain - 1) * dsp->normBlend;
+    x[0] *= gain;
+    x[1] *= gain;
+}
+
 void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames) {
     read_parameters(dsp);
     uint32_t voice = atomic_load_explicit(&dsp->voiceTarget, memory_order_relaxed);
     uint32_t voiceMode = voice >> 16;
     float voiceStrength = (float)(voice & 0xffff) / 1000;
+    uint32_t norm = atomic_load_explicit(&dsp->normalizationTarget, memory_order_relaxed);
+    bool normEnabled = (norm & 0x80000000u) != 0;
+    float normTarget = powf(10, ((float)(norm & 0xffff) / 100 - 30) / 20);
     float target = atomic_load_explicit(&dsp->targetGain, memory_order_relaxed);
     if (dsp->gainDestination != target) {
         dsp->gainDestination = target;
@@ -267,8 +311,11 @@ void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames)
                 float transition = 1 - (float)dsp->blendFrames / (float)dsp->rampFrames;
                 processed += (filter(&dsp->next, sample, channel) - processed) * transition;
             }
-            stereo[channel] = isfinite(processed) ? processed * dsp->gain : 0;
+            stereo[channel] = isfinite(processed) ? processed : 0;
         }
+        if (normEnabled || dsp->normBlend != 0) normalize_frame(dsp, stereo, normEnabled, normTarget);
+        stereo[0] *= dsp->gain;
+        stereo[1] *= dsp->gain;
         float peak = fmaxf(fabsf(stereo[0]), fabsf(stereo[1]));
         float allowed = peak > 1 ? 1 / peak : 1;
         if (allowed < dsp->limiterGain) dsp->limiterGain = allowed;

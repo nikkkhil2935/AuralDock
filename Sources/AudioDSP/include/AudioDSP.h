@@ -21,6 +21,8 @@ bool ad_dsp_set_eq(ADDSP *dsp, const double gains[5], bool bypassed);
 bool ad_dsp_set_filters(ADDSP *dsp, const ADEQFilter *filters, size_t count, double preamp, bool bypassed);
 // mode: 0 off, 1 speech, 2 dialogue, 3 noisy audio. Strength is 0...1.
 bool ad_dsp_set_voice_clarity(ADDSP *dsp, uint32_t mode, float strength);
+// Opt-in RMS-based loudness leveling; target is dBFS, not LUFS.
+bool ad_dsp_set_normalization(ADDSP *dsp, bool enabled, float targetDBFS);
 void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames);
 
 #ifdef __APPLE__

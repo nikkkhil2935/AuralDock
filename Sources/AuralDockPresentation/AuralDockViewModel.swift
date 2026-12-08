@@ -744,6 +744,18 @@ public final class AuralDockViewModel {
         }
     }
 
+    public func setVolumeNormalization(_ normalization: VolumeNormalization, for bundleID: String) {
+        guard !bundleID.isEmpty, normalization.isValid else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.normalization = normalization
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
     public func setVoiceClarity(_ clarity: VoiceClarity, for bundleID: String) {
         guard !bundleID.isEmpty, clarity.isValid else {
             lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)

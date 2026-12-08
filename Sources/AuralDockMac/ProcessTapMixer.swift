@@ -199,7 +199,7 @@ private final class TapSession {
             throw BackendError.verificationFailed
         }
         if configured?.gain != request.gain || configured?.equalizer != request.equalizer ||
-            configured?.voiceClarity != request.voiceClarity {
+            configured?.voiceClarity != request.voiceClarity || configured?.normalization != request.normalization {
             try io.setParameters(request)
         }
         configured = request
