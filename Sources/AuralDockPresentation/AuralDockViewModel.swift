@@ -820,6 +820,20 @@ public final class AuralDockViewModel {
         }
     }
 
+    /// Import as inactive copies, using one validated settings transaction.
+    @discardableResult
+    public func importPresetArchive(_ archive: PresetArchive) -> Bool {
+        let success = runAction {
+            let next = try archive.appending(to: settings)
+            try backend.updateSettings(next)
+            canUndoProfile = false
+            activePreview = nil
+            refreshNow()
+        }
+        if success { showToast(title: "Presets imported", detail: "Saved as new copies. No preset was activated.") }
+        return success
+    }
+
     public func createProfile(name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {

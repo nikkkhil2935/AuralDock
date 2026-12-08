@@ -311,6 +311,7 @@ struct SettingsWindowView: View {
 
     private var profilesSection: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
+            PresetTransferCard(viewModel: viewModel)
             AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
                     Text("Configured Profiles")
@@ -414,6 +415,7 @@ struct SettingsWindowView: View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
             MicrophoneNoiseControls(viewModel: viewModel)
             VoiceClaritySettings(viewModel: viewModel)
+            PresetTransferCard(viewModel: viewModel, equalizersOnly: true)
             ListeningHistoryCard(viewModel: viewModel)
             if !viewModel.outputDevices.isEmpty {
                 Picker("Output Device", selection: $selectedEQOutputUID) {
