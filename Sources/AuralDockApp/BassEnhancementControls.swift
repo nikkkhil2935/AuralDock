@@ -56,7 +56,7 @@ struct BassEnhancementControls: View {
     }
 
     private func slider(_ label: String, value: Double, range: ClosedRange<Double>, step: Double,
-                        display: String, change: @escaping (Double) -> Void) -> some View {
+                        display: String, change: @escaping @MainActor @Sendable (Double) -> Void) -> some View {
         HStack(spacing: 8) {
             Text(label).font(.caption).frame(width: 72, alignment: .leading)
             Slider(value: Binding(get: { value }, set: change), in: range, step: step)

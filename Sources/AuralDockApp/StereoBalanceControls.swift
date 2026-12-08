@@ -69,7 +69,7 @@ struct StereoBalanceControls: View {
         return "\(Int((abs(balance.position) * 100).rounded()))% \(balance.position < 0 ? "left" : "right")"
     }
 
-    private func channel(_ label: String, value: Double, change: @escaping (Double) -> Void) -> some View {
+    private func channel(_ label: String, value: Double, change: @escaping @MainActor @Sendable (Double) -> Void) -> some View {
         HStack(spacing: 6) {
             Text(label).font(.caption).frame(width: 83, alignment: .leading)
             Slider(value: Binding(get: { value }, set: change), in: 0...1, step: 0.01)

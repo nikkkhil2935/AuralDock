@@ -212,7 +212,10 @@ private struct EQResponsePlot: View {
     private var high: Double { min(24000, rate * 0.49) }
 
     var body: some View {
-        GeometryReader { geo in
+        // Capture immutable plotting inputs before entering the Canvas renderer.
+        let high = self.high
+        let low = self.low
+        return GeometryReader { geo in
             let width = max(1.0, Double(geo.size.width) - 36)
             let height = max(1.0, Double(geo.size.height) - 24)
             Canvas { context, size in

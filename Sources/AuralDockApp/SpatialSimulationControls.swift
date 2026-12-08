@@ -59,7 +59,7 @@ struct SpatialSimulationControls: View {
     }
 
     private func control(_ title: String, value: Double, range: ClosedRange<Double>, step: Double,
-                         change: @escaping (Double) -> Void) -> some View {
+                         change: @escaping @MainActor @Sendable (Double) -> Void) -> some View {
         HStack(spacing: 6) {
             Text(title).font(.caption).frame(width: 88, alignment: .leading)
             Slider(value: Binding(get: { value }, set: change), in: range, step: step)

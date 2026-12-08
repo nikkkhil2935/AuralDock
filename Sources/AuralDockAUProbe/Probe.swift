@@ -24,6 +24,12 @@ struct Probe {
         }
     }
 
+    // Queue the buffer synchronously. Awaiting its consumption here would
+    // deadlock manual rendering: consumption occurs in the render loop below.
+    private static func scheduleSyntheticBuffer(_ buffer: AVAudioPCMBuffer, on player: AVAudioPlayerNode) {
+        player.scheduleBuffer(buffer, completionHandler: nil)
+    }
+
     static func render(_ chain: AudioUnitChain) async throws -> AudioUnitProbeResult {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2),
               let input = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48000),
@@ -88,7 +94,7 @@ struct Probe {
                 parameters: Array(infos.prefix(128))))
         }
 
-        player.scheduleBuffer(input, completionHandler: nil)
+        scheduleSyntheticBuffer(input, on: player)
         player.play()
         var frames = 0, attempts = 0
         var energy = 0.0, peak = 0.0
