@@ -877,17 +877,17 @@ public final class AudioBackend {
                 if managedOutputs[bundle] != destinations || timerFactor == 0 { mixer.suspend(bundle) }
                 continue
             }
+            let outputLevel = profile.softwareMutedOutputs?.contains(uid) == true ? 0
+                : profile.softwareOutputLevels?[uid] ?? 1
+            let gain = mix.effectiveGain(ceiling: profile.managedGainCeiling,
+                                         meetingLevel: meetingMode ? profile.meetingLevels[bundle] : nil)
+                * outputLevel * (caps[bundle] ?? 1) * timerFactor
             do {
                 if matching.isEmpty {
                     try mixer.release(bundle)
                     managedOutputs.removeValue(forKey: bundle)
                     continue
                 }
-                let outputLevel = profile.softwareMutedOutputs?.contains(uid) == true ? 0
-                    : profile.softwareOutputLevels?[uid] ?? 1
-                let gain = mix.effectiveGain(ceiling: profile.managedGainCeiling,
-                                             meetingLevel: meetingMode ? profile.meetingLevels[bundle] : nil)
-                    * outputLevel * (caps[bundle] ?? 1) * timerFactor
                 var equalizer = mix.equalizer ?? profile.equalizers[uid] ?? Equalizer()
                 if mix.loudnessCompensation == true {
                     let volume = hardwareLevels[uid] ?? ((try? hardware.outputControls(uid))?.volume ?? 1)
@@ -909,13 +909,9 @@ public final class AudioBackend {
                 if let sample = mixer.engineHealth(bundle) { failedHealth[bundle] = sample }
                 mixer.suspend(bundle)
                 failedApps.insert(bundle)
-                // Fail open only when no mute was requested and the intended route is still the system route.
-                // Never discard an explicit multi-output or active ducking policy on failure.
-                if extraOutputs.isEmpty, (caps[bundle] ?? 1) >= 1,
-                   !mix.muted, !sleepTimerBook.contains(bundle), mix.listeningLimit?.enabled != true, mix.gain > 0, profile.managedGainCeiling > 0,
-                   profile.softwareMutedOutputs?.contains(uid) != true,
-                   profile.softwareOutputLevels?[uid] != 0,
-                   !meetingMode || profile.meetingLevels[bundle] != 0,
+                // Releasing a retained tap must not make attenuated playback louder.
+                if gain >= 1, extraOutputs.isEmpty, (caps[bundle] ?? 1) >= 1,
+                   !sleepTimerBook.contains(bundle), mix.listeningLimit?.enabled != true,
                    let latest = try? hardware.inventory(), latest.routes.output == uid,
                    latest.endpoint(uid, for: .output) != nil {
                     try? mixer.release(bundle)

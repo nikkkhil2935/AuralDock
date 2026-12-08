@@ -391,6 +391,30 @@ struct AudioBackendTests {
         #expect(mixer.requests.isEmpty)
     }
 
+    @Test(arguments: [0.25, 1.0])
+    func mixerFailurePreservesAttenuationOnDefaultOutput(gain: Double) throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store, mixer: mixer)
+        let bundle = "example.player"
+        var settings = store.settings
+        settings.profiles[0].appMixes[bundle] = AppMix(gain: gain)
+        try backend.updateSettings(settings)
+        try backend.enableMixing(for: bundle)
+        #expect(mixer.requests[bundle]?.gain == gain)
+
+        mixer.failApplyFor.insert(bundle)
+        let snapshot = backend.refresh()
+        #expect(snapshot.mixer[bundle] == .failed)
+        if gain < 1 {
+            #expect(mixer.paused.contains(bundle))
+            #expect(mixer.requests[bundle] != nil)
+        } else {
+            #expect(mixer.requests[bundle] == nil)
+        }
+    }
+
     @Test func conflictScanIsReadOnlyAndIncludesArmedDestinations() throws {
         let hardware = TestHAL()
         let mixer = TestMixer()
