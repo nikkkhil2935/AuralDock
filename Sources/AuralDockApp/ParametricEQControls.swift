@@ -45,7 +45,7 @@ struct ParametricEQControls: View {
                                selected: selection, onSelect: { selection = $0 })
                     .frame(height: 156)
                 HStack {
-                    Text(observedRate == nil ? "Estimated at 48 kHz" : "Preview at \(rate / 1000, specifier: "%.1f") kHz")
+                    Text(observedRate == nil ? "Estimated at 48 kHz" : String(format: "Preview at %.1f kHz", rate / 1000))
                         .font(.caption2).foregroundStyle(.secondary)
                     Spacer()
                     Button("Refresh rate") { refreshRate() }.buttonStyle(.borderless).font(.caption2)
@@ -134,6 +134,10 @@ struct ParametricEQControls: View {
                 } else {
                     Text("Estimated headroom: \(eq.effectivePreamp, specifier: "%.1f") dB").font(.caption2).foregroundStyle(.secondary)
                 }
+                if let gain = eq.preamp, gain + eq.filters.reduce(0, { $0 + max(0, $1.gain) }) > 0 {
+                    Text("Manual preamp may leave insufficient headroom for combined boosts. Reduce it or enable automatic headroom.")
+                        .font(.caption2).foregroundStyle(.orange)
+                }
                 if let filters = eq.correction, !filters.isEmpty {
                     HStack {
                         Label("Headphone correction · \(filters.count) filters", systemImage: "headphones").font(.caption)
@@ -172,7 +176,8 @@ struct ParametricEQControls: View {
 
     private func refreshRate() {
         let result = try? viewModel.backend.inspectDevice(outputUID, direction: .output)
-        observedRate = result?.sampleRate.flatMap { (32000...192000).contains($0) ? $0 : nil }
+        if let rate = result?.sampleRate, (32000...192000).contains(rate) { observedRate = rate }
+        else { observedRate = nil }
     }
     private func mutate(_ transform: (inout Equalizer) -> Void) {
         var next = eq
@@ -208,8 +213,8 @@ private struct EQResponsePlot: View {
 
     var body: some View {
         GeometryReader { geo in
-            let width = max(1, geo.size.width - 36)
-            let height = max(1, geo.size.height - 24)
+            let width = max(1.0, Double(geo.size.width) - 36)
+            let height = max(1.0, Double(geo.size.height) - 24)
             Canvas { context, size in
                 let originX = 32.0
                 let frequencies = [20.0, 100, 1000, 10000, 20000].filter { $0 < high }
@@ -226,7 +231,7 @@ private struct EQResponsePlot: View {
                     path.move(to: CGPoint(x: originX, y: y(db)))
                     path.addLine(to: CGPoint(x: originX + width, y: y(db)))
                     context.stroke(path, with: .color(.secondary.opacity(db == 0 ? 0.55 : 0.18)), lineWidth: 1)
-                    context.draw(Text(String(format: "%+.0f", db)).font(.system(size: 9)).foregroundStyle(.secondary),
+                    context.draw(Text(String(format: "%+.0f", db)).font(.system(size: 9)).foregroundColor(.secondary),
                                  at: CGPoint(x: 14, y: y(db)))
                 }
                 for f in frequencies {
@@ -234,7 +239,7 @@ private struct EQResponsePlot: View {
                     path.move(to: CGPoint(x: x(f), y: 0))
                     path.addLine(to: CGPoint(x: x(f), y: height))
                     context.stroke(path, with: .color(.secondary.opacity(0.18)), lineWidth: 1)
-                    context.draw(Text(f >= 1000 ? "\(Int(f / 1000))k" : "\(Int(f))").font(.system(size: 9)).foregroundStyle(.secondary),
+                    context.draw(Text(f >= 1000 ? "\(Int(f / 1000))k" : "\(Int(f))").font(.system(size: 9)).foregroundColor(.secondary),
                                  at: CGPoint(x: x(f), y: height + 10))
                 }
                 var curve = Path()
@@ -258,9 +263,10 @@ private struct EQResponsePlot: View {
             }
             .contentShape(Rectangle())
             .gesture(SpatialTapGesture().onEnded { event in
-                guard let bands = equalizer.parametricBands, event.location.x >= 32,
-                      event.location.x <= 32 + width, event.location.y <= height else { return }
-                let fraction = (event.location.x - 32) / width
+                let x = Double(event.location.x), y = Double(event.location.y)
+                guard let bands = equalizer.parametricBands, x >= 32,
+                      x <= 32 + width, y <= height else { return }
+                let fraction = (x - 32) / width
                 let frequency = low * pow(high / low, fraction)
                 let visible = bands.indices.filter { bands[$0].filter.frequency < high }
                 if let index = visible.min(by: {

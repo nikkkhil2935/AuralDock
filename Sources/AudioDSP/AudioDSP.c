@@ -64,7 +64,7 @@ ADDSP *ad_dsp_create(double sampleRate) {
     dsp->voiceGate = 1;
     atomic_init(&dsp->version, 0);
     for (size_t i = 0; i < parameterCount; ++i) {
-        float value = (i % coefficients == 0) ? 1 : 0;
+        double value = (i % coefficients == 0) ? 1 : 0;
         atomic_init(&dsp->parameters[i], value);
         dsp->current.values[i] = value;
     }
@@ -138,9 +138,8 @@ bool ad_dsp_set_filters(ADDSP *dsp, const ADEQFilter *filters, size_t count, dou
     if (!dsp || count > bands || (count && !filters) || !isfinite(preamp) || preamp < -60 || preamp > 12) return false;
     double parameters[parameterCount] = {0};
     size_t active = 0;
-    for (size_t i = 0; i < bands; ++i) {
-        parameters[i * coefficients] = 1;
-        if (i >= count) continue;
+    for (size_t i = 0; i < bands; ++i) parameters[i * coefficients] = 1;
+    for (size_t i = 0; i < count; ++i) {
         ADEQFilter filter = filters[i];
         if (filter.kind < 0 || filter.kind > 2 ||
             !(filter.frequency >= 10 && filter.frequency <= 24000) ||
@@ -154,7 +153,7 @@ bool ad_dsp_set_filters(ADDSP *dsp, const ADEQFilter *filters, size_t count, dou
             }
         }
     }
-    parameters[parameterCount - 1] = bypassed ? 1 : (float)pow(10, preamp / 20);
+    parameters[parameterCount - 1] = bypassed ? 1 : pow(10, preamp / 20);
 
     // One control-thread writer. The callback never waits for publication.
     atomic_fetch_add_explicit(&dsp->version, 1, memory_order_seq_cst);
