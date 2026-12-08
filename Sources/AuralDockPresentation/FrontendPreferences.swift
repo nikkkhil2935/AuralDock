@@ -104,6 +104,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Codable, Sendabl
     case toggleMeetingMode
     case toggleInputGuard
     case appVolumeUp, appVolumeDown, appMute
+    case muteConnectedMicrophones
 
     public var id: String { rawValue }
 
@@ -117,6 +118,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Codable, Sendabl
         case .appVolumeUp: "App Volume Up"
         case .appVolumeDown: "App Volume Down"
         case .appMute: "Mute or Unmute App"
+        case .muteConnectedMicrophones: "Mute connected microphones"
         }
     }
 }
@@ -158,6 +160,7 @@ public struct ShortcutBinding: Codable, Equatable, Sendable {
         .appVolumeUp: ShortcutBinding(key: "9", command: true, option: true),
         .appVolumeDown: ShortcutBinding(key: "8", command: true, option: true),
         .appMute: ShortcutBinding(key: "0", command: true, option: true),
+        .muteConnectedMicrophones: ShortcutBinding(key: "M", command: true, option: true, shift: true),
     ]
 }
 

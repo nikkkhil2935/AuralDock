@@ -308,6 +308,27 @@ public final class AuralDockViewModel {
 
     // MARK: - Device Selection & Hardware Controls
 
+    public private(set) var microphoneMuteReport: MicrophoneMuteReport?
+
+    public func setMicrophoneMute(_ muted: Bool, on uid: String) {
+        runAction {
+            try backend.setMicrophoneMute(muted, on: uid)
+            refreshNow()
+            showHUD(symbol: muted ? "mic.slash.fill" : "mic.fill", title: muted ? "Microphone muted" : "Microphone unmuted")
+        }
+    }
+
+    public func muteAllConnectedMicrophones() {
+        microphoneMuteReport = nil
+        runAction {
+            let report = try backend.muteConnectedMicrophones()
+            microphoneMuteReport = report
+            refreshNow()
+            showToast(title: report.allVerified ? "Connected microphones muted" : "Microphone mute incomplete",
+                      detail: "\(report.muted.count) verified, \(report.unsupported.count) unsupported, \(report.failed.count) failed.")
+        }
+    }
+
     public func selectDefault(_ uid: String, for direction: Direction) {
         runAction {
             let name = snapshot.inventory?.endpoint(uid, for: direction)?.name ?? "Selected device"

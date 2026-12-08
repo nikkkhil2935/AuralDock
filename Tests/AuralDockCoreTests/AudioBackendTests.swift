@@ -16,6 +16,9 @@ private final class TestHAL: AudioHardware {
     var failInput = false
     var unknown = false
     var mutedInput: String?
+    var hardwareMuted: Set<String> = []
+    var writableMicrophones: Set<String> = []
+    var muteFailures: Set<String> = []
     var onMicStart: (() -> Void)?
     var audioProcesses = [AudioProcess(id: 42, pid: 100, bundleID: "example.player", isPlaying: true)]
 
@@ -36,7 +39,12 @@ private final class TestHAL: AudioHardware {
     }
 
     func processes() throws -> [AudioProcess] { audioProcesses }
-    func inputIsMuted(_ uid: String) -> Bool? { mutedInput == uid }
+    func inputIsMuted(_ uid: String) -> Bool? { mutedInput == uid || hardwareMuted.contains(uid) }
+    func canSetInputMute(_ uid: String) -> Bool { writableMicrophones.contains(uid) }
+    func setInputMute(_ muted: Bool, on uid: String) throws {
+        guard writableMicrophones.contains(uid), !muteFailures.contains(uid) else { throw BackendError.unsupported }
+        if muted { hardwareMuted.insert(uid) } else { hardwareMuted.remove(uid) }
+    }
 
     func testMicrophone(_ uid: String) async throws -> Double {
         onMicStart?()
@@ -67,6 +75,22 @@ private final class TestMixer: AudioMixer {
 
 @MainActor
 struct AudioBackendTests {
+    @Test func muteAllReportsUnsupportedAndNeverUnmutes() throws {
+        let hardware = TestHAL()
+        hardware.writableMicrophones = ["usb-mic-private"]
+        let backend = AudioBackend(hardware: hardware, store: try LocalStore())
+        let report = try backend.muteConnectedMicrophones()
+        #expect(report.muted == ["usb-mic-private"])
+        #expect(report.unsupported == ["bt"])
+        #expect(!report.allVerified)
+        #expect(hardware.hardwareMuted.contains("usb-mic-private"))
+        #expect(backend.mode == .manualHold)
+        _ = try backend.muteConnectedMicrophones()
+        #expect(hardware.hardwareMuted.contains("usb-mic-private"))
+        try backend.setMicrophoneMute(false, on: "usb-mic-private")
+        #expect(!hardware.hardwareMuted.contains("usb-mic-private"))
+    }
+
     @Test func lostOutputUsesOnlyApprovedFallback() throws {
         let hardware = TestHAL()
         let store = try LocalStore()

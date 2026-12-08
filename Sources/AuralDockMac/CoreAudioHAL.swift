@@ -340,6 +340,19 @@ final class CoreAudioHAL: AudioHardware {
         return (try? HAL.read(id, address, initial: UInt32(0))).map { $0 != 0 }
     }
 
+    func canSetInputMute(_ uid: String) -> Bool {
+        guard let id = try? resolve(uid, for: .input), inputIsMuted(uid) != nil else { return false }
+        return HAL.writable(id, HAL.address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeInput))
+    }
+
+    func setInputMute(_ muted: Bool, on uid: String) throws {
+        let id = try resolve(uid, for: .input)
+        let address = HAL.address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeInput)
+        guard canSetInputMute(uid) else { throw BackendError.unsupported }
+        try writeControl(UInt32(muted ? 1 : 0), at: address, id: id)
+        guard inputIsMuted(uid) == muted else { throw BackendError.verificationFailed }
+    }
+
     func testMicrophone(_ uid: String) async throws -> Double {
         _ = try resolve(uid, for: .input)
         if microphonePermission == .undetermined { _ = await AVCaptureDevice.requestAccess(for: .audio) }

@@ -92,6 +92,38 @@ public final class AudioBackend {
     public func observedInputMute(on uid: String) -> Bool? {
         hardware.inputIsMuted(uid)
     }
+    public func microphoneControls(on uid: String) -> MicrophoneControls {
+        MicrophoneControls(muted: hardware.inputIsMuted(uid), canSetMute: hardware.canSetInputMute(uid))
+    }
+
+    public func setMicrophoneMute(_ muted: Bool, on uid: String) throws {
+        let inventory = try hardware.inventory()
+        guard inventory.endpoint(uid, for: .input) != nil else { throw BackendError.deviceUnavailable }
+        guard hardware.canSetInputMute(uid) else { throw BackendError.unsupported }
+        if muted { cancelTest?() }
+        try hardware.setInputMute(muted, on: uid)
+        guard hardware.inputIsMuted(uid) == muted else { throw BackendError.verificationFailed }
+        if inventory.routes.input == uid {
+            previousInputWasMuted = muted
+            if muted, mode != .bypassed { mode = .manualHold }
+        }
+    }
+
+    /// One-way privacy action; never unmute another endpoint implicitly.
+    public func muteConnectedMicrophones() throws -> MicrophoneMuteReport {
+        let inputs = try hardware.inventory().devices.filter { $0.supports(.input) }
+        var report = MicrophoneMuteReport()
+        for device in inputs {
+            if hardware.inputIsMuted(device.id) == true { report.muted.append(device.id); continue }
+            guard hardware.canSetInputMute(device.id) else { report.unsupported.append(device.id); continue }
+            do {
+                try setMicrophoneMute(true, on: device.id)
+                report.muted.append(device.id)
+            } catch { report.failed.append(device.id) }
+        }
+        return report
+    }
+
     public var profile: Profile { store.settings.activeProfile ?? Profile.templates[0] }
 
     @discardableResult

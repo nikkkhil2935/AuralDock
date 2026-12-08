@@ -98,8 +98,17 @@ struct SmartNotchDeck: View {
                 Text("Volume applies to managed apps only.").font(.caption2).foregroundStyle(.secondary)
             }
             HStack(spacing: 8) {
-                Image(systemName: micMuted == true ? "mic.slash.fill" : "mic.fill")
-                    .foregroundStyle(micMuted == true ? Color.orange : Color.secondary)
+                Button {
+                    if let id = viewModel.currentInputEndpoint?.id, let micMuted {
+                        viewModel.setMicrophoneMute(!micMuted, on: id)
+                    }
+                } label: {
+                    Image(systemName: micMuted == true ? "mic.slash.fill" : "mic.fill")
+                        .foregroundStyle(micMuted == true ? Color.orange : Color.secondary)
+                }
+                .buttonStyle(.borderless)
+                .disabled(micMuted == nil || viewModel.currentInputEndpoint.map { viewModel.backend.microphoneControls(on: $0.id).canSetMute } != true)
+                .accessibilityLabel(micMuted == true ? "Unmute selected microphone" : "Mute selected microphone")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(viewModel.currentInputEndpoint?.name ?? "No microphone").lineLimit(1)
                     Text(micLabel).font(.caption2).foregroundStyle(.secondary)

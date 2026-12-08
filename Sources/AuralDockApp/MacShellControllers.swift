@@ -217,6 +217,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             viewModel.setMeetingMode(!viewModel.snapshot.meetingMode)
         case .toggleInputGuard:
             viewModel.setInputGuardEnabled(!viewModel.snapshot.profile.guardInput)
+        case .muteConnectedMicrophones:
+            viewModel.muteAllConnectedMicrophones()
         case .appVolumeUp, .appVolumeDown, .appMute:
             viewModel.handleAppHotkey(action,
                                       frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
