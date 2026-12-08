@@ -102,7 +102,7 @@ public final class AuralDockViewModel {
         self.clock = clock
         let initial = runtime.backend.refresh(at: clock())
         self.snapshot = initial
-        self.preflight = runtime.backend.preflight()
+        self.preflight = initial.preflight
         self.incidents = runtime.backend.store.incidents(at: clock()).reversed()
         self.selectedControlOutputUID = initial.inventory?.routes.output
         self.isOnboardingPresented = runtime.backend.store.settings.onboardingCompletedAt == nil &&
@@ -114,6 +114,15 @@ public final class AuralDockViewModel {
     public var settings: Settings { runtime.backend.store.settings }
     public var preferences: FrontendPreferences { preferencesStore.preferences }
     public var mixerAvailable: Bool { runtime.backend.mixerAvailable }
+    public var availablePanelTabs: [PanelTab] {
+        PanelTab.allCases.filter { mixerAvailable || $0 != .mixer }
+    }
+    public var availableSettingsSections: [SettingsSection] {
+        SettingsSection.allCases.filter { mixerAvailable || ($0 != .mixer && $0 != .effects) }
+    }
+    public var availableShortcutActions: [ShortcutAction] {
+        ShortcutAction.allCases.filter { mixerAvailable || $0 != .toggleMeetingMode }
+    }
 
     public var readiness: CallReadySummary {
         CallReadinessEvaluator.evaluate(snapshot: snapshot, preflight: preflight)
@@ -254,9 +263,9 @@ public final class AuralDockViewModel {
     }
 
     public func shutdown() throws {
-        stopObserving()
         do {
             try runtime.shutdown()
+            stopObserving()
         } catch {
             lastError = DiagnosticsCopy.message(for: error)
             throw error
@@ -272,7 +281,7 @@ public final class AuralDockViewModel {
 
     private func applySnapshot(_ next: BackendSnapshot) {
         snapshot = next
-        preflight = backend.preflight()
+        preflight = next.preflight
         incidents = backend.store.incidents(at: clock()).reversed()
         if let selected = selectedControlOutputUID,
            next.inventory?.endpoint(selected, for: .output) == nil {
@@ -669,6 +678,7 @@ public final class AuralDockViewModel {
     }
 
     public func setMeetingMode(_ enabled: Bool) {
+        guard mixerAvailable else { return }
         backend.setMeetingMode(enabled)
         refreshNow()
         showHUD(
@@ -725,46 +735,48 @@ public final class AuralDockViewModel {
 
     // MARK: - Onboarding
 
+    @discardableResult
     public func completeOnboarding(
         preferredInputUID: String?,
         preferredOutputUID: String?,
         guardInput: Bool,
         approvedOutputUIDs: Set<String>,
         activateGuardNow: Bool
-    ) {
+    ) -> Bool {
         runAction {
             var next = settings
             guard let index = next.profiles.firstIndex(where: { $0.id == next.activeProfileID }) else {
                 throw BackendError.invalidSettings
             }
-            if let preferredInputUID, !preferredInputUID.isEmpty {
-                next.profiles[index].inputUID = preferredInputUID
-                next.profiles[index].guardInput = guardInput
-            } else {
-                next.profiles[index].guardInput = false
-            }
-            if let preferredOutputUID, !preferredOutputUID.isEmpty {
-                next.profiles[index].outputUID = preferredOutputUID
-            }
-            next.profiles[index].outputFallbacks = approvedOutputUIDs.sorted().map {
+            next.profiles[index].inputUID = preferredInputUID
+            next.profiles[index].guardInput = guardInput && preferredInputUID != nil
+            next.profiles[index].outputUID = preferredOutputUID
+            let previousFallbacks = next.profiles[index].outputFallbacks.map(\.uid)
+            let existing = previousFallbacks.filter { approvedOutputUIDs.contains($0) }
+            let added = approvedOutputUIDs.subtracting(existing).sorted()
+            next.profiles[index].outputFallbacks = (existing + added).map {
                 Fallback(uid: $0, approvedForPrivateAudio: true)
             }
             next.onboardingCompletedAt = clock()
             try backend.updateSettings(next)
-            try preferencesStore.update { $0.onboardingDismissed = false }
             if activateGuardNow && backend.mode != .bypassed {
                 backend.resumeGuard()
             }
             isOnboardingPresented = false
+            selectedPanelTab = .overview
+            isPanelPresented = true
             refreshNow()
             showToast(title: "AuralDock setup complete")
         }
     }
 
-    public func skipOnboarding() {
+    @discardableResult
+    public func skipOnboarding() -> Bool {
         runAction {
             try preferencesStore.update { $0.onboardingDismissed = true }
             isOnboardingPresented = false
+            selectedPanelTab = .overview
+            isPanelPresented = true
         }
     }
 
@@ -815,28 +827,6 @@ public final class AuralDockViewModel {
         }
     }
 
-    public func activateLicenseKey(_ rawKey: String) -> Bool {
-        let cleaned = rawKey.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        guard FrontendPreferences.isPlausibleLicenseKey(cleaned) else {
-            lastError = "Enter a valid license key formatted like AURAL-XXXX-XXXX-XXXX."
-            return false
-        }
-        updatePreferences { prefs in
-            prefs.licenseKey = cleaned
-            prefs.licenseActivatedAt = clock()
-        }
-        showToast(title: "License activated on this Mac")
-        return true
-    }
-
-    public func deactivateLicense() {
-        updatePreferences { prefs in
-            prefs.licenseKey = nil
-            prefs.licenseActivatedAt = nil
-        }
-        showToast(title: "License deactivated on this Mac")
-    }
-
     public func clearError() {
         lastError = nil
     }
@@ -856,12 +846,18 @@ public final class AuralDockViewModel {
             lastError = "Unsupported AuralDock link."
             return
         }
+        if command.changesAudioState, preferences.allowAudioControlLinks != true {
+            lastError = "To use links that change audio, allow Audio Control Links in Settings → Automation."
+            selectedSettingsSection = .automation
+            isSettingsPresented = true
+            return
+        }
         switch command {
         case let .openPanel(tab):
-            if let tab { selectedPanelTab = tab }
+            if let tab { selectedPanelTab = availablePanelTabs.contains(tab) ? tab : .overview }
             isPanelPresented = true
         case let .openSettings(section):
-            if let section { selectedSettingsSection = section }
+            if let section { selectedSettingsSection = availableSettingsSections.contains(section) ? section : .general }
             isSettingsPresented = true
         case .runPreflight:
             selectedPanelTab = .overview
@@ -918,12 +914,15 @@ public final class AuralDockViewModel {
         }
     }
 
-    private func runAction(_ work: () throws -> Void) {
+    @discardableResult
+    private func runAction(_ work: () throws -> Void) -> Bool {
         lastError = nil
         do {
             try work()
+            return true
         } catch {
             lastError = DiagnosticsCopy.message(for: error)
+            return false
         }
     }
 

@@ -13,6 +13,13 @@ public enum DeepLinkCommand: Equatable, Sendable {
     case setAppGain(bundleID: String, gain: Double)
     case setAppMute(bundleID: String, muted: Bool?)
 
+    var changesAudioState: Bool {
+        switch self {
+        case .openPanel, .openSettings, .runPreflight, .previewProfile: false
+        case .emergencyBypass, .exitBypass, .resumeGuard, .pause, .setMeetingMode, .setAppGain, .setAppMute: true
+        }
+    }
+
     public static func parse(_ url: URL) -> DeepLinkCommand? {
         guard url.scheme?.lowercased() == "auraldock" else { return nil }
         var segments: [String] = []

@@ -99,11 +99,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.alertStyle = .critical
             alert.messageText = "AuralDock could not finish releasing audio taps."
             alert.informativeText = DiagnosticsCopy.message(for: error)
-            alert.addButton(withTitle: "Retry Cleanup")
+            alert.addButton(withTitle: "Keep AuralDock Open")
             alert.addButton(withTitle: "Quit Anyway")
             let response = alert.runModal()
             if response == .alertFirstButtonReturn {
-                return applicationShouldTerminate(sender)
+                return .terminateCancel
             }
             isShuttingDown = true
             shortcutManager.unregisterAll()
@@ -160,7 +160,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func registerShortcuts() {
         guard let viewModel else { return }
-        shortcutManager.register(bindings: viewModel.preferences.shortcutBindings) { [weak self] action in
+        let bindings = viewModel.preferences.shortcutBindings.filter {
+            viewModel.availableShortcutActions.contains($0.key)
+        }
+        shortcutManager.register(bindings: bindings) { [weak self] action in
             Task { @MainActor [weak self] in
                 self?.handleShortcut(action)
             }
@@ -215,7 +218,6 @@ final class StatusBarController: NSObject {
     private let popover: NSPopover
     private let onOpenSettings: (SettingsSection) -> Void
     private let onQuit: () -> Void
-    private var eventMonitor: Any?
 
     init(
         viewModel: AuralDockViewModel,
@@ -282,19 +284,10 @@ final class StatusBarController: NSObject {
     func showPopover() {
         guard let button = statusItem.button, !popover.isShown else { return }
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.closePopover()
-            }
-        }
     }
 
     func closePopover() {
         popover.performClose(nil)
-        if let eventMonitor {
-            NSEvent.removeMonitor(eventMonitor)
-            self.eventMonitor = nil
-        }
     }
 
     private func showContextMenu() {
@@ -600,6 +593,7 @@ final class WindowCoordinator: NSObject, NSWindowDelegate {
     }
 
     func openOnboarding() {
+        guard onboardingWindow?.isVisible != true else { return }
         if onboardingWindow == nil {
             let root = OnboardingView(viewModel: viewModel) { [weak self] in
                 self?.onboardingWindow?.close()
@@ -625,6 +619,10 @@ final class WindowCoordinator: NSObject, NSWindowDelegate {
         guard let closing = notification.object as? NSWindow else { return }
         if closing == settingsWindow {
             syncDockActivationPolicy(settingsWillShow: false)
+        }
+        if closing == onboardingWindow {
+            viewModel.isOnboardingPresented = false
+            onboardingWindow = nil
         }
     }
 

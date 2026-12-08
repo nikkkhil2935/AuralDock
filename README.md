@@ -8,6 +8,10 @@ AuralDock is a local-first audio control utility for Apple silicon Macs on macOS
 
 Download the latest `AuralDock-macOS-arm64.dmg` from [GitHub Releases](https://github.com/nikkkhil2935/AuralDock/releases), open it, and drag AuralDock to Applications. The ZIP is also available for manual extraction. Open AuralDock from Applications and look for it in the menu bar. Preview builds use ad-hoc signing and are awaiting Developer ID signing and Apple notarization.
 
+## First run
+
+Use **Setup & Tour** to choose a preferred microphone and approve fallback outputs. In the menu bar, **Overview** checks your current devices, **Devices** switches routes, **Profiles** previews saved setups, and **Diagnostics** explains route changes. Reopen the tour from **Settings → General**. Audio and preferences stay on the Mac.
+
 ## Architecture
 
 - **AuralDockCore** contains route policy, preferred-input recovery, approved output fallbacks, profile preview and undo, manual meeting mix, preflight results, and local incident storage.
@@ -29,4 +33,5 @@ swift run auraldock-audio-check inventory
 The core and DSP tests also run on Linux with Swift 6.2 or newer. Native compilation uses Xcode 27 on macOS, and final audio verification requires physical Apple silicon hardware.
 
 - [Frontend handoff and API](docs/frontend-handoff.md)
+- [Signing and packaging for distribution](docs/distribution.md)
 - [Hardware checks and release gates](docs/hardware-validation.md)

@@ -129,7 +129,7 @@ struct MainPanelView: View {
 
     private var tabBar: some View {
         HStack(spacing: 4) {
-            ForEach(PanelTab.allCases) { tab in
+            ForEach(viewModel.availablePanelTabs) { tab in
                 let selected = viewModel.selectedPanelTab == tab
                 Button {
                     viewModel.selectedPanelTab = tab
@@ -234,16 +234,6 @@ struct MainPanelView: View {
 
             Spacer()
 
-            let license = viewModel.preferences.licenseStatus()
-            if case .trialExpired = license {
-                Button("License") {
-                    onOpenSettings(.license)
-                }
-                .font(.system(size: 11, weight: .medium))
-                .buttonStyle(.plain)
-                .foregroundStyle(.orange)
-            }
-
             Button("Quit") {
                 onQuit()
             }
@@ -329,21 +319,23 @@ struct OverviewTabView: View {
                     .foregroundStyle(.green)
                     .font(.system(size: 15))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(viewModel.activeMeetingAppLabel ?? "Active Call")
+                    Text(viewModel.activeMeetingAppLabel ?? "Meeting app audio")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("Meeting Mix \(viewModel.snapshot.meetingMode ? "capping background media" : "inactive")")
+                    Text(viewModel.snapshot.meetingMode ? "Meeting Mix is on" : "Meeting app audio detected")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Toggle("", isOn: Binding(
-                    get: { viewModel.snapshot.meetingMode },
-                    set: { viewModel.setMeetingMode($0) }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .accessibilityLabel("Meeting Mix")
+                if viewModel.mixerAvailable {
+                    Toggle("", isOn: Binding(
+                        get: { viewModel.snapshot.meetingMode },
+                        set: { viewModel.setMeetingMode($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .accessibilityLabel("Meeting Mix")
+                }
             }
         }
     }
@@ -623,6 +615,7 @@ struct OverviewTabView: View {
                 if showCameraPreview && viewModel.preferences.cameraPreviewOptIn {
                     CameraPreviewView()
                         .frame(height: 112)
+                        .onDisappear { showCameraPreview = false }
                 }
             }
         }

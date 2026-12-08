@@ -1,5 +1,6 @@
 import Foundation
 import AuralDockCore
+import AuralDockPresentation
 
 @MainActor
 public final class FixtureAudioHardware: AudioHardware {

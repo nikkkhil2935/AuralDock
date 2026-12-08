@@ -10,14 +10,15 @@ struct SettingsWindowView: View {
     let onOpenOnboarding: () -> Void
 
     @State private var newExtraMeetingBundle = ""
-    @State private var licenseInput = ""
+    @State private var launchAtLoginError: String?
+    @State private var launchAtLoginEnabled = false
     @State private var selectedProfileID: String = "work"
     @State private var selectedEQOutputUID: String = ""
     @State private var confirmClearIncidents = false
 
     var body: some View {
         NavigationSplitView {
-            List(SettingsSection.allCases, selection: Binding(
+            List(viewModel.availableSettingsSections, selection: Binding(
                 get: { viewModel.selectedSettingsSection },
                 set: { viewModel.selectedSettingsSection = $0 ?? .general }
             )) { section in
@@ -68,7 +69,6 @@ struct SettingsWindowView: View {
         case .notch: notchSection
         case .diagnostics: diagnosticsSection
         case .privacy: privacySection
-        case .license: licenseSection
         }
     }
 
@@ -77,16 +77,25 @@ struct SettingsWindowView: View {
             AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingM) {
                     Toggle("Launch AuralDock at login", isOn: Binding(
-                        get: { LaunchAtLoginManager.isEnabled || viewModel.preferences.launchAtLoginRequested },
+                        get: { launchAtLoginEnabled },
                         set: { enabled in
+                            launchAtLoginError = nil
                             do {
                                 try LaunchAtLoginManager.setEnabled(enabled)
-                                viewModel.updatePreferences { $0.launchAtLoginRequested = enabled }
+                                launchAtLoginEnabled = LaunchAtLoginManager.isEnabled
+                                launchAtLoginError = launchAtLoginEnabled == enabled
+                                    ? nil : "Review AuralDock under System Settings → General → Login Items."
                             } catch {
-                                viewModel.updatePreferences { $0.launchAtLoginRequested = enabled }
+                                launchAtLoginError = error.localizedDescription
                             }
                         }
                     ))
+                    .onAppear { launchAtLoginEnabled = LaunchAtLoginManager.isEnabled }
+                    if let launchAtLoginError {
+                        Text(launchAtLoginError)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
 
                     Toggle("Show Dock icon while Settings window is open", isOn: Binding(
                         get: { viewModel.preferences.showDockIconWithSettings },
@@ -106,14 +115,14 @@ struct SettingsWindowView: View {
             AuralSurfaceCard {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Setup Assistant")
+                        Text("Setup & Tour")
                             .font(.system(size: 13, weight: .semibold))
-                        Text("Re-run onboarding to update preferred endpoints, permissions, or fallbacks.")
+                        Text("See where to check your audio, switch devices, and change your fallback choices.")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Open Onboarding") {
+                    Button("Open Setup & Tour") {
                         onOpenOnboarding()
                     }
                     .buttonStyle(.bordered)
@@ -165,7 +174,7 @@ struct SettingsWindowView: View {
                         .foregroundStyle(.secondary)
 
                     if viewModel.snapshot.profile.outputFallbacks.isEmpty {
-                        Text("No fallback outputs configured. Managed playback will pause on disconnect.")
+                        Text("No fallback outputs approved. macOS can still change the output for unmanaged audio.")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     } else {
@@ -345,6 +354,17 @@ struct SettingsWindowView: View {
         let conflicts = viewModel.preferences.shortcutConflicts()
         return VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
             AuralSurfaceCard {
+                VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
+                    Toggle("Allow Audio Control Links", isOn: Binding(
+                        get: { viewModel.preferences.allowAudioControlLinks == true },
+                        set: { enabled in viewModel.updatePreferences { $0.allowAudioControlLinks = enabled } }
+                    ))
+                    Text("Enable this only if you use shortcuts or scripts that change audio through AuralDock links.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingM) {
                     HStack {
                         Text("Global Keyboard Shortcuts")
@@ -358,7 +378,7 @@ struct SettingsWindowView: View {
                         .controlSize(.small)
                     }
 
-                    ForEach(ShortcutAction.allCases) { action in
+                    ForEach(viewModel.availableShortcutActions) { action in
                         let binding = viewModel.preferences.shortcutBindings[action] ?? ShortcutBinding.defaults[action]!
                         let hasConflict = conflicts.contains(action)
                         HStack {
@@ -516,7 +536,9 @@ struct SettingsWindowView: View {
                         .font(.system(size: 12))
                     Text("• Microphone permission is used solely when you click Test Mic.")
                         .font(.system(size: 12))
-                    Text("• Audio Capture permission applies only when the process-tap mixer is enabled.")
+                    if viewModel.mixerAvailable {
+                        Text("• Audio Capture permission applies when you enable mixing for an app.")
+                    }
                         .font(.system(size: 12))
 
                     HStack {
@@ -531,46 +553,5 @@ struct SettingsWindowView: View {
         }
     }
 
-    private var licenseSection: some View {
-        let status = viewModel.preferences.licenseStatus()
-        return VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
-            AuralSurfaceCard {
-                VStack(alignment: .leading, spacing: AuralTokens.spacingM) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("AuralDock License ($29 one-time)")
-                                .font(.system(size: 14, weight: .semibold))
-                            Text(status.label)
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                    }
-
-                    Text("Offline-capable validation. Emergency bypass and active call audio are never interrupted by license checks.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-
-                    if case .licensed = status {
-                        Button("Deactivate This Mac") {
-                            viewModel.deactivateLicense()
-                        }
-                        .buttonStyle(.bordered)
-                    } else {
-                        HStack {
-                            TextField("AURAL-XXXX-XXXX-XXXX", text: $licenseInput)
-                                .textFieldStyle(.roundedBorder)
-                            Button("Activate") {
-                                if viewModel.activateLicenseKey(licenseInput) {
-                                    licenseInput = ""
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 #endif

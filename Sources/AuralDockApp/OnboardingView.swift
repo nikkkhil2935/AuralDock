@@ -12,7 +12,6 @@ struct OnboardingView: View {
     @State private var selectedOutputUID: String?
     @State private var guardInput = true
     @State private var approvedFallbacks: Set<String> = []
-    @State private var activateGuardNow = true
 
     private let totalSteps = 4
 
@@ -32,12 +31,24 @@ struct OnboardingView: View {
                 .padding(AuralTokens.spacingXL)
             }
             Divider()
+            if let error = viewModel.lastError {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, AuralTokens.spacingXL)
+                    .padding(.top, AuralTokens.spacingS)
+            }
             footer
         }
         .frame(width: 540, height: 500)
         .onAppear {
+            viewModel.clearError()
             selectedInputUID = viewModel.snapshot.profile.inputUID ?? viewModel.snapshot.inventory?.routes.input
             selectedOutputUID = viewModel.snapshot.profile.outputUID ?? viewModel.snapshot.inventory?.routes.output
+            if !viewModel.needsOnboarding {
+                guardInput = viewModel.snapshot.profile.guardInput
+            }
             approvedFallbacks = Set(
                 viewModel.snapshot.profile.outputFallbacks
                     .filter(\.approvedForPrivateAudio)
@@ -57,8 +68,7 @@ struct OnboardingView: View {
             }
             Spacer()
             Button("Skip for now") {
-                viewModel.skipOnboarding()
-                onClose()
+                if viewModel.skipOnboarding() { onClose() }
             }
             .buttonStyle(.borderless)
             .font(.system(size: 12))
@@ -69,23 +79,23 @@ struct OnboardingView: View {
 
     private var welcomeStep: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingM) {
-            Text("Keep calls clear, routes safe, and per-app audio local.")
+            Text("Find AuralDock in the menu bar")
                 .font(.system(size: 15, weight: .semibold))
 
             featureRow(
-                symbol: "checkmark.shield",
-                title: "Verified route guard",
-                detail: "Protects your chosen microphone from Bluetooth call-mode takeovers while honoring manual switches."
+                symbol: "waveform.circle",
+                title: "Overview",
+                detail: "Check your current microphone and speakers before joining a call. Run a mic or speaker check whenever you need it."
             )
             featureRow(
-                symbol: "lock.shield",
-                title: "Private-audio fallback safety",
-                detail: "Never sends private audio to built-in speakers unless you explicitly approve that output."
+                symbol: "speaker.wave.2",
+                title: "Devices",
+                detail: "Switch inputs and outputs, choose a preferred microphone, and approve where AuralDock can recover audio."
             )
             featureRow(
-                symbol: "hand.raised",
-                title: "Local-first privacy",
-                detail: "No audio is recorded, stored, or uploaded. Incident exports exclude device names, UIDs, and PIDs."
+                symbol: "square.stack",
+                title: "Profiles and Diagnostics",
+                detail: "Save a setup and preview it before applying. Check Diagnostics if your audio route changes unexpectedly."
             )
         }
     }
@@ -176,7 +186,7 @@ struct OnboardingView: View {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
                     Text("Outputs approved for private audio fallback")
                         .font(.system(size: 12, weight: .semibold))
-                    Text("If your headset disconnects mid-call, AuralDock will only fall back to outputs checked below.")
+                    Text("AuralDock only selects outputs you approve here. macOS and other apps can still change their own audio routes.")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
 
@@ -234,16 +244,9 @@ struct OnboardingView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    if let err = viewModel.lastError {
-                        Text(err)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.red)
-                    }
                 }
             }
 
-            Toggle("Activate route guard immediately after setup", isOn: $activateGuardNow)
-                .font(.system(size: 13))
         }
     }
 
@@ -269,6 +272,7 @@ struct OnboardingView: View {
         HStack {
             if step > 0 {
                 Button("Back") {
+                    viewModel.clearError()
                     step -= 1
                 }
                 .buttonStyle(.bordered)
@@ -276,21 +280,24 @@ struct OnboardingView: View {
             Spacer()
             if step < totalSteps - 1 {
                 Button("Continue") {
+                    viewModel.clearError()
                     step += 1
                 }
                 .buttonStyle(.borderedProminent)
             } else {
-                Button("Finish Setup") {
-                    viewModel.completeOnboarding(
+                Button("Open AuralDock") {
+                    if viewModel.completeOnboarding(
                         preferredInputUID: selectedInputUID,
                         preferredOutputUID: selectedOutputUID,
                         guardInput: guardInput,
                         approvedOutputUIDs: approvedFallbacks,
-                        activateGuardNow: activateGuardNow
-                    )
-                    onClose()
+                        activateGuardNow: guardInput
+                    ) {
+                        onClose()
+                    }
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(viewModel.isRunningMicTest || viewModel.isRunningToneTest)
             }
         }
         .padding(.horizontal, AuralTokens.spacingXL)

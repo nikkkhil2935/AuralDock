@@ -139,11 +139,16 @@ final class CoreAudioHAL: AudioHardware {
     }
 
     func resolve(_ uid: String, for direction: Direction) throws -> AudioObjectID {
-        guard let match = try indexedDevices().first(where: { $0.endpoint.id == uid && $0.endpoint.supports(direction) }),
-              try HAL.string(match.id, kAudioDevicePropertyDeviceUID) == uid else {
+        let scope = direction == .input ? kAudioObjectPropertyScopeInput : kAudioObjectPropertyScopeOutput
+        let ids = try HAL.ids(HAL.system, HAL.address(kAudioHardwarePropertyDevices))
+        guard !uid.hasPrefix("com.auraldock.private."),
+              let id = ids.first(where: { (try? HAL.string($0, kAudioDevicePropertyDeviceUID)) == uid }),
+              (try? HAL.read(id, HAL.address(kAudioDevicePropertyDeviceIsAlive), initial: UInt32(0))) == 1,
+              ((try? HAL.channels(id, scope)) ?? 0) > 0,
+              try HAL.string(id, kAudioDevicePropertyDeviceUID) == uid else {
             throw BackendError.deviceUnavailable
         }
-        return match.id
+        return id
     }
 
     func setDefault(_ uid: String, for direction: Direction) throws {

@@ -21,21 +21,7 @@ jobs:
       - run: swift test
       - run: swift build -c release --product auraldock-audio-check
       - name: Package the Apple silicon app
-        run: |
-          bash scripts/build-app.sh
-          codesign --verify --strict --verbose=2 build/AuralDock.app
-          binary=build/AuralDock.app/Contents/MacOS/AuralDock
-          lipo -verify_arch arm64 "$binary"
-          minimum_os="$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' build/AuralDock.app/Contents/Info.plist)"
-          executable_minimum="$(xcrun vtool -show-build "$binary" | awk '$1 == "minos" {print $2}')"
-          test "$minimum_os" = "14.2"
-          test "$executable_minimum" = "$minimum_os"
-          ditto -c -k --keepParent build/AuralDock.app build/AuralDock-macOS-arm64.zip
-          staging="$(mktemp -d "${RUNNER_TEMP}/auraldock-dmg.XXXXXX")"
-          trap 'rm -rf "$staging"' EXIT
-          ditto build/AuralDock.app "$staging/AuralDock.app"
-          ln -s /Applications "$staging/Applications"
-          hdiutil create -volname AuralDock -srcfolder "$staging" -format UDZO build/AuralDock-macOS-arm64.dmg
+        run: bash scripts/package-app.sh --development
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: AuralDock-macOS-arm64

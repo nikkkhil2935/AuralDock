@@ -145,7 +145,7 @@ struct AuralDockPresentationTests {
         #expect(model.snapshot.mode == .manualHold)
     }
 
-    @Test func deepLinksAndLicenseKeyValidation() throws {
+    @Test func deepLinksRequireOptInToChangeAudio() throws {
         let parsedProfile = DeepLinkCommand.parse(try #require(URL(string: "auraldock://profile/focus")))
         #expect(parsedProfile == .previewProfile(id: "focus"))
 
@@ -163,8 +163,12 @@ struct AuralDockPresentationTests {
         #expect(model.isSettingsPresented)
         #expect(model.selectedSettingsSection == .diagnostics)
 
-        #expect(!model.activateLicenseKey("bad-key"))
-        #expect(model.activateLicenseKey("AURAL-1234-ABCD-9876"))
-        #expect(model.preferences.licenseStatus() == .licensed(maskedKey: "AURAL-••••-9876"))
+        let bypass = try #require(URL(string: "auraldock://bypass"))
+        model.handleDeepLink(bypass)
+        #expect(model.snapshot.mode == .active)
+        #expect(model.selectedSettingsSection == .automation)
+        model.updatePreferences { $0.allowAudioControlLinks = true }
+        model.handleDeepLink(bypass)
+        #expect(model.snapshot.mode == .bypassed)
     }
 }

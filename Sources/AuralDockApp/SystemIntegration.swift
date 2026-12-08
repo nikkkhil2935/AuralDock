@@ -108,8 +108,10 @@ private final class UncheckedSessionBox: @unchecked Sendable {
 }
 
 final class CameraPreviewNSView: NSView {
+    private static let sessionQueue = DispatchQueue(label: "com.auraldock.camera-preview")
     private var session: AVCaptureSession?
     private var previewLayer: AVCaptureVideoPreviewLayer?
+    private var permissionTask: Task<Void, Never>?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -130,15 +132,14 @@ final class CameraPreviewNSView: NSView {
     }
 
     func startSession() {
-        guard session == nil else { return }
+        guard session == nil, permissionTask == nil else { return }
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
             if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
-                AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
-                    if granted {
-                        Task { @MainActor [weak self] in
-                            self?.configureCaptureSession()
-                        }
-                    }
+                permissionTask = Task { [weak self] in
+                    let granted = await AVCaptureDevice.requestAccess(for: .video)
+                    guard !Task.isCancelled, let self else { return }
+                    self.permissionTask = nil
+                    if granted { self.configureCaptureSession() }
                 }
             }
             return
@@ -154,9 +155,8 @@ final class CameraPreviewNSView: NSView {
         }
         let captureSession = AVCaptureSession()
         captureSession.sessionPreset = .low
-        if captureSession.canAddInput(input) {
-            captureSession.addInput(input)
-        }
+        guard captureSession.canAddInput(input) else { return }
+        captureSession.addInput(input)
         let preview = AVCaptureVideoPreviewLayer(session: captureSession)
         preview.videoGravity = .resizeAspectFill
         preview.frame = bounds
@@ -164,19 +164,21 @@ final class CameraPreviewNSView: NSView {
         self.previewLayer = preview
         self.session = captureSession
         let box = UncheckedSessionBox(captureSession)
-        Task.detached(priority: .userInitiated) {
+        Self.sessionQueue.async {
             box.session.startRunning()
         }
     }
 
     func stopSession() {
+        permissionTask?.cancel()
+        permissionTask = nil
         let running = session
         session = nil
         previewLayer?.removeFromSuperlayer()
         previewLayer = nil
         if let running {
             let box = UncheckedSessionBox(running)
-            Task.detached(priority: .utility) {
+            Self.sessionQueue.async {
                 box.session.stopRunning()
             }
         }

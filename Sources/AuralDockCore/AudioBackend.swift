@@ -2,6 +2,7 @@ import Foundation
 
 public struct BackendSnapshot: Sendable {
     public let inventory: Inventory?
+    public let preflight: Preflight
     public let profile: Profile
     public let processes: [AudioProcess]?
     public let mixer: [String: MixerHealth]
@@ -59,7 +60,7 @@ public final class AudioBackend {
     private var managedOutputs: [String: String] = [:]
     private var lastInventory: Inventory?
     private var pending: [Direction: Recovery] = [:]
-    private var attempts: [Date] = []
+    private var attempts: [Direction: [Date]] = [:]
     private var preview: PendingProfile?
     private var undo: UndoProfile?
     private var storageNeedsAttention = false
@@ -123,7 +124,8 @@ public final class AudioBackend {
            !issues.contains(.inputMissing) { issues.append(.inputChanged) }
         if mode == .manualHold { issues.append(.routeConflict) }
 
-        let risk = preflight(in: current).bluetoothQualityRisk == true
+        let readiness = preflight(in: current)
+        let risk = readiness.bluetoothQualityRisk == true
         if risk && !bluetoothRisk { record(.bluetoothQualityRisk, .observed, nil, current, nil, at: date) }
         bluetoothRisk = risk
         if risk { issues.append(.bluetoothQualityRisk) }
@@ -139,7 +141,7 @@ public final class AudioBackend {
         let processes = try? hardware.processes()
         reconcileMixer(in: current, processes: processes, at: date)
         if !failedApps.isEmpty { issues.append(.tapError) }
-        return snapshot(current, processes: processes, issues: issues)
+        return snapshot(current, processes: processes, issues: issues, preflight: readiness)
     }
 
     public func selectDefault(_ uid: String, for direction: Direction) throws {
@@ -197,11 +199,15 @@ public final class AudioBackend {
         guard settings.activeProfileID == store.settings.activeProfileID else {
             throw BackendError.invalidSettings
         }
-        let changedPolicy = profile != settings.activeProfile
+        let previous = profile
         try store.update(settings)
-        if changedPolicy {
+        if previous.inputUID != profile.inputUID || previous.guardInput != profile.guardInput ||
+            previous.inputFallbacks != profile.inputFallbacks {
             pending.removeValue(forKey: .input)
-            attempts.removeAll()
+            attempts.removeValue(forKey: .input)
+        }
+        if previous.outputFallbacks != profile.outputFallbacks {
+            attempts.removeValue(forKey: .output)
         }
         preview = nil
         undo = nil
@@ -242,7 +248,8 @@ public final class AudioBackend {
                                         settings: settings, at: date)
         undo = UndoProfile(settings: previousSettings, changes: preview.preview.changes,
                            expectedSettings: settings, expectedRoutes: appliedRoutes)
-        pending.removeAll()
+        pending.removeValue(forKey: .input)
+        if preview.preview.profile.outputUID != nil { pending.removeValue(forKey: .output) }
         attempts.removeAll()
         lastInventory = try? hardware.inventory()
         if mode != .bypassed { mode = .active }
@@ -259,7 +266,8 @@ public final class AudioBackend {
         }
         _ = try perform(reverse, initial: undo.expectedRoutes, settings: undo.settings, at: date)
         self.undo = nil
-        pending.removeAll()
+        pending.removeValue(forKey: .input)
+        if undo.changes.contains(where: { $0.direction == .output }) { pending.removeValue(forKey: .output) }
         attempts.removeAll()
         lastInventory = try? hardware.inventory()
     }
@@ -349,10 +357,12 @@ public final class AudioBackend {
             guard let old = before.routes[direction], old != now.routes[direction] else { continue }
             let lost = before.endpoint(old, for: direction) != nil && now.endpoint(old, for: direction) == nil
             let next = now.routes[direction]
-            if direction == .output, lost {
-                // Preserve the intended endpoint if macOS cascades through multiple failed fallbacks.
+            if direction == .output, lost || pending[.output] != nil {
+                // OS-selected routes during recovery cannot authorize an unmanaged fallback.
                 if pending[.output] == nil { pending[.output] = Recovery(expectedUID: old, direction: direction) }
-                record(.outputMissing, .observed, direction, now, nil, at: date)
+                if lost { record(.outputMissing, .observed, direction, now, nil, at: date) }
+            } else if direction == .input, !profile.guardInput {
+                continue
             } else if direction == .input, profile.guardInput, let preferred = profile.inputUID,
                       old == preferred, lost || (next != nil && before.endpoint(next, for: direction) == nil) {
                 pending[.input] = Recovery(expectedUID: preferred, direction: direction)
@@ -376,13 +386,13 @@ public final class AudioBackend {
                          current: inout Inventory, at date: Date) -> Bool {
         let direction = recovery.direction
         let observed = current
-        attempts = attempts.filter { abs(date.timeIntervalSince($0)) < 10 }
-        guard attempts.count < 2 else {
+        let recentAttempts = (attempts[direction] ?? []).filter { abs(date.timeIntervalSince($0)) < 10 }
+        guard recentAttempts.count < 2 else {
             mode = .manualHold
             record(.routeConflict, .held, direction, observed, target, at: date)
             return false
         }
-        attempts.append(date)
+        attempts[direction] = recentAttempts + [date]
         do {
             try writeRoute(target, for: direction, expected: observed.routes[direction])
             current = try hardware.inventory()
@@ -390,6 +400,7 @@ public final class AudioBackend {
                   current.endpoint(target, for: direction) != nil else { throw BackendError.verificationFailed }
             record(decision.code, decision.usesFallback ? .approvedFallback : .restored,
                    direction, observed, target, at: date)
+            attempts.removeValue(forKey: direction)
             return true
         } catch {
             if let latest = try? hardware.inventory() { current = latest }
@@ -509,7 +520,7 @@ public final class AudioBackend {
     }
 
     private func snapshot(_ inventory: Inventory?, processes: [AudioProcess]?,
-                          issues: [Incident.Code]) -> BackendSnapshot {
+                          issues: [Incident.Code], preflight observation: Preflight? = nil) -> BackendSnapshot {
         let status: CheckState
         switch mode {
         case .paused, .bypassed: status = .paused
@@ -522,7 +533,8 @@ public final class AudioBackend {
         let health = Dictionary(uniqueKeysWithValues: armedApps.map {
             ($0, failedApps.contains($0) ? .failed : mixer?.health($0) ?? .waitingForAudio)
         })
-        return BackendSnapshot(inventory: inventory, profile: profile, processes: processes,
+        return BackendSnapshot(inventory: inventory, preflight: observation ?? preflight(in: inventory),
+                               profile: profile, processes: processes,
                                mixer: health, mode: mode, meetingMode: meetingMode, status: status,
                                lastVerifiedAt: lastVerifiedAt, issues: issues,
                                storageNeedsAttention: storageNeedsAttention)

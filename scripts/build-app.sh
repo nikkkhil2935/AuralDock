@@ -14,9 +14,12 @@ mkdir -p "$MACOS_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/AuralDock"
 cp "$ROOT_DIR/docs/AuralDock-Info.plist" "$CONTENTS_DIR/Info.plist"
 
-if command -v codesign >/dev/null 2>&1; then
-    IDENTITY="${AURALDOCK_CODESIGN_IDENTITY:--}"
-    codesign --force --options runtime --entitlements "$ROOT_DIR/docs/AuralDock.entitlements" --sign "$IDENTITY" "$APP_DIR"
+identity="${AURALDOCK_CODESIGN_IDENTITY:--}"
+timestamp=()
+if [[ "$identity" == "Developer ID Application: "* ]]; then
+    timestamp=(--timestamp)
 fi
+codesign --force --options runtime ${timestamp[@]+"${timestamp[@]}"} \
+    --entitlements "$ROOT_DIR/docs/AuralDock.entitlements" --sign "$identity" "$APP_DIR"
 
 echo "Built $APP_DIR"
