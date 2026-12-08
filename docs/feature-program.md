@@ -8,7 +8,7 @@ All features are individually scoped and integrated on a cumulative feature-bran
 | 02 | Live audio visualizer | Partial | Managed playback peaks in notch; richer spectrum and other surfaces pending |
 | 03 | Voice isolation | Partial | Voice Clarity DSP; actual separation model and evaluation pending |
 | 04 | Smart volume normalization | Source implemented | Bounded RMS leveling; verify dynamics and mute |
-| 05 | Automatic audio ducking | Pending | Explicit source/target rules, hysteresis, restore without overwriting user changes |
+| 05 | Automatic audio ducking | Source implemented | Explicit source/target rules, attack/release hysteresis, multiplicative attenuation without editing user gains; native verification pending |
 | 06 | Context-based audio profiles | Pending | Deterministic rules, priority, conflicts, privacy-safe routes, manual override |
 | 07 | Universal microphone mute | Pending | Hardware-supported endpoints, no false global guarantee |
 | 08 | Audio recording per application | Pending | Explicit consent, recording indicator, local files, secure deletion and format choices |

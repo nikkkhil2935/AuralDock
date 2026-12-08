@@ -254,6 +254,7 @@ public struct Profile: Identifiable, Codable, Equatable, Sendable {
     public var appMixes: [String: AppMix] = [:]
     public var equalizers: [String: Equalizer] = [:]
     public var meetingLevels: [String: Double] = [:]
+    public var duckingRules: [AudioDuckingRule]?
     public var managedGainCeiling: Double = 1
     public var automaticallyPreferOutputs: Bool?
     public var softwareOutputLevels: [String: Double]?
@@ -279,6 +280,9 @@ public struct Profile: Identifiable, Codable, Equatable, Sendable {
             ($0.value.additionalOutputUIDs?.count ?? 0) <= 3 &&
             Set($0.value.additionalOutputUIDs ?? []).count == ($0.value.additionalOutputUIDs?.count ?? 0) &&
             ($0.value.additionalOutputUIDs?.allSatisfy { !$0.isEmpty } ?? true) } &&
+        (duckingRules?.count ?? 0) <= 64 &&
+        Set((duckingRules ?? []).map(\.id)).count == (duckingRules?.count ?? 0) &&
+        (duckingRules?.allSatisfy(\.isValid) ?? true) &&
         meetingLevels.allSatisfy { !$0.key.isEmpty && (0...1).contains($0.value) } &&
         (softwareOutputLevels?.allSatisfy { !$0.key.isEmpty && (0...1).contains($0.value) } ?? true) &&
         equalizers.allSatisfy { !$0.key.isEmpty && $0.value.isValid }

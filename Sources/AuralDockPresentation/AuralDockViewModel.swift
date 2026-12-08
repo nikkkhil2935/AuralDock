@@ -744,6 +744,15 @@ public final class AuralDockViewModel {
         }
     }
 
+    public func setAudioDuckingRules(_ rules: [AudioDuckingRule]) {
+        guard rules.count <= 64, Set(rules.map(\.id)).count == rules.count,
+              rules.allSatisfy(\.isValid) else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { $0.duckingRules = rules }
+    }
+
     public func setVolumeNormalization(_ normalization: VolumeNormalization, for bundleID: String) {
         guard !bundleID.isEmpty, normalization.isValid else {
             lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)

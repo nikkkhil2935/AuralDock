@@ -435,6 +435,7 @@ struct SettingsWindowView: View {
     private var automationSection: some View {
         let conflicts = viewModel.preferences.shortcutConflicts()
         return VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
+            AudioDuckingSettings(viewModel: viewModel)
             AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
                     Toggle("Allow Audio Control Links", isOn: Binding(

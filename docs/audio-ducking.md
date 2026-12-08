@@ -1,0 +1,4 @@
+# Automatic audio ducking
+Profile-scoped, opt-in rules select one trigger app and one target app. Observed Core Audio playback starts attenuation after 250 ms of observed activity and releases after 1.5 seconds without activity; runtime polling determines actual response time. Strongest matching rule wins, not multiplicative stacking across rules. A transient multiplier composes with current user gain, meeting cap and software output level. No persisted gain is overwritten, no tap is armed by a rule. Rules reset on profile/definition changes, bypass, unavailable observations and large/backward clock jumps. Rule editing is available under Settings > Automation.
+
+This detects reported playback, not voice or meeting semantics. Native compilation, policy tests, hardware timing, recovery, route changes and simultaneous rules must be verified later. During existing paused mode, the engine preserves its prior behavior of not updating active mixer parameters until resumed.

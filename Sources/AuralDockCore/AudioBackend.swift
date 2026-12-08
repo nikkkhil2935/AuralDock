@@ -189,7 +189,10 @@ public final class AudioBackend {
         if mode != .bypassed { mode = .paused(until: date) }
     }
 
+    private var duckingState = AudioDuckingState()
+
     public func emergencyBypass() throws {
+        duckingState.reset()
         mode = .bypassed
         cancelTest?()
         armedApps.removeAll()
@@ -221,6 +224,7 @@ public final class AudioBackend {
         }
         let previous = profile
         try store.update(settings)
+        if previous.duckingRules != profile.duckingRules { duckingState.reset() }
         if previous.inputUID != profile.inputUID || previous.guardInput != profile.guardInput ||
             previous.inputFallbacks != profile.inputFallbacks {
             pending.removeValue(forKey: .input)
@@ -579,7 +583,18 @@ public final class AudioBackend {
     }
 
     private func reconcileMixer(in inventory: Inventory, processes: [AudioProcess]?, at date: Date) {
-        guard let mixer, mode != .bypassed else { return }
+        guard let mixer, mode != .bypassed else { duckingState.reset(); return }
+        let playing = processes.map { observations in
+            Set(observations.filter(\.isPlaying).compactMap(\.bundleID))
+        }
+        let caps: [String: Double]
+        if case .paused = mode {
+            duckingState.reset()
+            caps = [:]
+        } else {
+            caps = duckingState.evaluate(profileID: profile.id, rules: profile.duckingRules ?? [],
+                                         playing: playing, at: date)
+        }
         var hardwareLevels: [String: Double] = [:]
         for bundle in armedApps.sorted() {
             guard !failedApps.contains(bundle) else {
@@ -615,7 +630,7 @@ public final class AudioBackend {
                     : profile.softwareOutputLevels?[uid] ?? 1
                 let gain = mix.effectiveGain(ceiling: profile.managedGainCeiling,
                                              meetingLevel: meetingMode ? profile.meetingLevels[bundle] : nil)
-                    * outputLevel
+                    * outputLevel * (caps[bundle] ?? 1)
                 var equalizer = mix.equalizer ?? profile.equalizers[uid] ?? Equalizer()
                 if mix.loudnessCompensation == true {
                     let volume = hardwareLevels[uid] ?? ((try? hardware.outputControls(uid))?.volume ?? 1)
