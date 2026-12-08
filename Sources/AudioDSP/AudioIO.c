@@ -1,0 +1,144 @@
+#include "AudioDSP.h"
+
+#ifdef __APPLE__
+#include <math.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { mix = 0, meter = 1, tone = 2 };
+
+struct ADIO {
+    ADDSP *dsp;
+    unsigned mode;
+    double rate;
+    uint32_t toneFrame;
+    _Atomic(bool) enabled;
+    _Atomic(bool) failed;
+    _Atomic(float) peak;
+    _Atomic(uint64_t) frames;
+};
+
+ADIO *ad_io_create(double rate, unsigned mode) {
+    if (!isfinite(rate) || rate < 32000 || rate > 192000 || mode > tone) return NULL;
+    ADIO *io = calloc(1, sizeof(*io));
+    if (!io) return NULL;
+    io->mode = mode;
+    io->rate = rate;
+    io->dsp = mode == mix ? ad_dsp_create(rate) : NULL;
+    if (mode == mix && !io->dsp) { free(io); return NULL; }
+    atomic_init(&io->enabled, false);
+    atomic_init(&io->failed, false);
+    atomic_init(&io->peak, 0);
+    atomic_init(&io->frames, 0);
+    return io;
+}
+
+void ad_io_destroy(ADIO *io) { ad_dsp_destroy(io->dsp); free(io); }
+void ad_io_enable(ADIO *io, bool enabled) { atomic_store(&io->enabled, enabled); }
+ADDSP *ad_io_dsp(ADIO *io) { return io->dsp; }
+float ad_io_peak(ADIO *io) { return atomic_load(&io->peak); }
+uint64_t ad_io_frames(ADIO *io) { return atomic_load(&io->frames); }
+bool ad_io_failed(ADIO *io) { return atomic_load(&io->failed); }
+
+static void silence(AudioBufferList *output) {
+    if (!output) return;
+    for (UInt32 i = 0; i < output->mNumberBuffers; ++i) {
+        AudioBuffer *buffer = &output->mBuffers[i];
+        if (buffer->mData) memset(buffer->mData, 0, buffer->mDataByteSize);
+    }
+}
+
+static uint32_t float_frames(const AudioBuffer *buffer) {
+    uint32_t channels = buffer->mNumberChannels;
+    if (!buffer->mData || !channels || channels > 32) return 0;
+    uint32_t stride = channels * sizeof(float);
+    return buffer->mDataByteSize % stride == 0 ? buffer->mDataByteSize / stride : 0;
+}
+
+static OSStatus render(AudioObjectID device, const AudioTimeStamp *now,
+                       const AudioBufferList *input, const AudioTimeStamp *inputTime,
+                       AudioBufferList *output, const AudioTimeStamp *outputTime, void *context) {
+    (void)device; (void)now; (void)inputTime; (void)outputTime;
+    ADIO *io = context;
+    if (!atomic_load(&io->enabled) || atomic_load(&io->failed)) {
+        silence(output);
+        return noErr;
+    }
+    uint32_t frames = 0;
+    if (io->mode == mix && input && output && input->mNumberBuffers == 1 &&
+        output->mNumberBuffers == 1 && input->mBuffers[0].mNumberChannels == 2 &&
+        output->mBuffers[0].mNumberChannels == 2) {
+        frames = float_frames(&input->mBuffers[0]);
+        if (frames != float_frames(&output->mBuffers[0])) frames = 0;
+        if (frames) ad_dsp_render(io->dsp, input->mBuffers[0].mData, output->mBuffers[0].mData, frames);
+    } else if (io->mode == meter && input) {
+        silence(output);
+        float peak = atomic_load(&io->peak);
+        for (UInt32 i = 0; i < input->mNumberBuffers; ++i) {
+            const AudioBuffer *buffer = &input->mBuffers[i];
+            uint32_t count = float_frames(buffer);
+            if (!count) continue;
+            const float *values = buffer->mData;
+            for (size_t j = 0; j < (size_t)count * buffer->mNumberChannels; ++j) {
+                if (isfinite(values[j])) peak = fmaxf(peak, fminf(1, fabsf(values[j])));
+            }
+            frames = count;
+        }
+        atomic_store(&io->peak, peak);
+    } else if (io->mode == tone && output && output->mNumberBuffers == 1) {
+        AudioBuffer *buffer = &output->mBuffers[0];
+        frames = float_frames(buffer);
+        float *samples = buffer->mData;
+        uint32_t length = (uint32_t)(io->rate * 0.45);
+        for (uint32_t i = 0; i < frames; ++i) {
+            float value = 0;
+            if (io->toneFrame < length) {
+                double phase = (double)io->toneFrame / io->rate;
+                double envelope = fmin(1, fmin(phase, 0.45 - phase) / 0.025);
+                value = (float)(0.035 * envelope * sin(phase * 2764.601535159));
+                ++io->toneFrame;
+            }
+            for (uint32_t channel = 0; channel < buffer->mNumberChannels; ++channel) {
+                samples[(size_t)i * buffer->mNumberChannels + channel] = value;
+            }
+        }
+    }
+    if (!frames) {
+        silence(output);
+        atomic_store(&io->failed, true);
+    } else {
+        atomic_fetch_add(&io->frames, frames);
+    }
+    return noErr;
+}
+
+OSStatus ad_io_install(AudioObjectID device, ADIO *io, AudioDeviceIOProcID *token) {
+    return AudioDeviceCreateIOProcID(device, render, io, token);
+}
+
+OSStatus ad_io_disable_streams(AudioObjectID device, AudioDeviceIOProcID token,
+                               AudioObjectPropertyScope scope, uint32_t count) {
+    if (!count || count > 64) return kAudioHardwareIllegalOperationError;
+    UInt32 bytes = (UInt32)(offsetof(AudioHardwareIOProcStreamUsage, mStreamIsOn) +
+                            count * sizeof(UInt32));
+    AudioHardwareIOProcStreamUsage *usage = calloc(1, bytes);
+    if (!usage) return kAudioHardwareUnspecifiedError;
+    usage->mIOProc = (void *)token;
+    usage->mNumberStreams = count;
+    AudioObjectPropertyAddress address = {
+        kAudioDevicePropertyIOProcStreamUsage, scope, kAudioObjectPropertyElementMain
+    };
+    OSStatus status = AudioObjectSetPropertyData(device, &address, 0, NULL, bytes, usage);
+    if (!status) {
+        memset(usage->mStreamIsOn, 0xff, count * sizeof(UInt32));
+        status = AudioObjectGetPropertyData(device, &address, 0, NULL, &bytes, usage);
+        if (!status && usage->mNumberStreams != count) status = kAudioHardwareIllegalOperationError;
+        for (UInt32 i = 0; !status && i < count; ++i) {
+            if (usage->mStreamIsOn[i]) status = kAudioHardwareIllegalOperationError;
+        }
+    }
+    free(usage);
+    return status;
+}
+#endif

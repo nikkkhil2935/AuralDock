@@ -1,0 +1,270 @@
+import Foundation
+import Testing
+@testable import AuralDockCore
+
+@MainActor
+private final class TestHAL: AudioHardware {
+    var devices = [
+        Endpoint(id: "usb-mic-private", name: "Desk microphone", transport: .usb, inputChannels: 1, outputChannels: 0),
+        Endpoint(id: "bt", name: "Headset", transport: .bluetooth, inputChannels: 1, outputChannels: 2),
+        Endpoint(id: "speaker", name: "Built-in Speakers", transport: .builtIn, inputChannels: 0, outputChannels: 2),
+        Endpoint(id: "wired", name: "Wired headphones", transport: .wired, inputChannels: 0, outputChannels: 2),
+    ]
+    var routes = Routes(input: "usb-mic-private", output: "bt")
+    var writes: [RouteChange] = []
+    var failOutput = false
+    var failInput = false
+    var unknown = false
+    var mutedInput: String?
+    var onMicStart: (() -> Void)?
+    var audioProcesses = [AudioProcess(id: 42, pid: 100, bundleID: "example.player", isPlaying: true)]
+
+    func inventory() throws -> Inventory {
+        if unknown { throw BackendError.verificationFailed }
+        return Inventory(devices: devices, routes: routes)
+    }
+
+    func setDefault(_ uid: String, for direction: Direction) throws {
+        writes.append(RouteChange(direction: direction, fromUID: routes[direction], toUID: uid))
+        if direction == .output {
+            if failOutput { throw BackendError.hardware(-1) }
+            routes.output = uid
+        } else {
+            if failInput { throw BackendError.hardware(-1) }
+            routes.input = uid
+        }
+    }
+
+    func processes() throws -> [AudioProcess] { audioProcesses }
+    func inputIsMuted(_ uid: String) -> Bool? { mutedInput == uid }
+
+    func testMicrophone(_ uid: String) async throws -> Double {
+        onMicStart?()
+        try await Task.sleep(for: .seconds(1))
+        return 0.2
+    }
+}
+
+@MainActor
+private final class TestMixer: AudioMixer {
+    var requests: [String: MixerRequest] = [:]
+    var paused: Set<String> = []
+    func apply(_ request: MixerRequest) throws {
+        requests[request.bundleID] = request
+        paused.remove(request.bundleID)
+    }
+    func suspend(_ bundleID: String) { paused.insert(bundleID) }
+    func release(_ bundleID: String) throws {
+        requests.removeValue(forKey: bundleID)
+        paused.remove(bundleID)
+    }
+    func releaseAll() throws { requests.removeAll(); paused.removeAll() }
+    func health(_ bundleID: String) -> MixerHealth? {
+        if paused.contains(bundleID) { return .paused }
+        return requests[bundleID] == nil ? nil : .rendering
+    }
+}
+
+@MainActor
+struct AudioBackendTests {
+    @Test func lostOutputUsesOnlyApprovedFallback() throws {
+        let hardware = TestHAL()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store)
+        var settings = store.settings
+        settings.profiles[0].outputFallbacks = [
+            Fallback(uid: "speaker"), Fallback(uid: "wired", approvedForPrivateAudio: true),
+        ]
+        try backend.updateSettings(settings)
+        backend.refresh()
+        hardware.devices.removeAll { $0.id == "bt" }
+        hardware.routes.output = "speaker"
+        let state = backend.refresh()
+        #expect(state.inventory?.routes.output == "wired")
+        #expect(hardware.writes.map(\.toUID) == ["wired"])
+        #expect(store.incidents().last?.result == .approvedFallback)
+    }
+
+    @Test func missingPrivateRouteHoldsFollowDefaultMix() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store, mixer: mixer)
+        try backend.enableMixing(for: "example.player")
+        #expect(backend.refresh().mixer["example.player"] == .rendering)
+        hardware.devices.removeAll { $0.id == "bt" }
+        hardware.routes.output = "speaker"
+        hardware.routes.input = nil
+        let state = backend.refresh()
+        #expect(state.issues.contains(.outputMissing))
+        #expect(state.mixer["example.player"] == .paused)
+        #expect(mixer.requests["example.player"]?.outputUID == "bt")
+        #expect(hardware.writes.isEmpty)
+        try backend.emergencyBypass()
+        #expect(mixer.requests.isEmpty)
+        #expect(backend.refresh().mode == .bypassed)
+    }
+
+    @Test func bluetoothTakeoverRestoresPreferredButHonorsManualSwitch() throws {
+        let hardware = TestHAL()
+        let bluetooth = try #require(hardware.devices.first { $0.id == "bt" })
+        hardware.devices.removeAll { $0.id == "bt" }
+        hardware.routes.output = "wired"
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store)
+        var settings = store.settings
+        settings.profiles[0].inputUID = "usb-mic-private"
+        settings.profiles[0].guardInput = true
+        try backend.updateSettings(settings)
+        backend.refresh()
+        hardware.devices.append(bluetooth)
+        hardware.routes.input = "bt"
+        #expect(backend.refresh().inventory?.routes.input == "usb-mic-private")
+        try backend.selectDefault("bt", for: .input)
+        #expect(backend.refresh().inventory?.routes.input == "bt")
+        #expect(backend.mode == .manualHold)
+        backend.resumeGuard()
+        #expect(backend.refresh().inventory?.routes.input == "usb-mic-private")
+    }
+
+    @Test func retriesAreBounded() throws {
+        let hardware = TestHAL()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store)
+        var settings = store.settings
+        settings.profiles[0].inputUID = "bt"
+        settings.profiles[0].guardInput = true
+        try backend.updateSettings(settings)
+        backend.resumeGuard()
+        hardware.failInput = true
+        let start = Date.now
+        for second in 0..<6 { backend.refresh(at: start.addingTimeInterval(Double(second))) }
+        #expect(hardware.writes.count == 2)
+        #expect(backend.mode == .manualHold)
+    }
+
+    @Test func inputRecoveryHoldsWhenThePreviousMicWasMuted() throws {
+        let hardware = TestHAL()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store)
+        var settings = store.settings
+        settings.profiles[0].inputUID = "usb-mic-private"
+        settings.profiles[0].guardInput = true
+        settings.profiles[0].inputFallbacks = [Fallback(uid: "bt")]
+        let spare = Endpoint(id: "spare", name: "Spare mic", transport: .usb, inputChannels: 1, outputChannels: 0)
+        hardware.devices.append(spare)
+        hardware.mutedInput = "usb-mic-private"
+        try backend.updateSettings(settings)
+        backend.refresh()
+        hardware.devices.removeAll { $0.id == "usb-mic-private" }
+        hardware.routes.input = "spare"
+        let state = backend.refresh()
+        #expect(state.issues.contains(.inputMissing))
+        #expect(hardware.writes.isEmpty)
+        #expect(store.incidents().last?.result == .held)
+    }
+
+    @Test func failedProfileWriteRollsBackOnlyAuralDockChange() throws {
+        let hardware = TestHAL()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store)
+        var settings = store.settings
+        settings.profiles[1].inputUID = "bt"
+        settings.profiles[1].outputUID = "wired"
+        try backend.updateSettings(settings)
+        let preview = try backend.previewProfile("music")
+        hardware.failOutput = true
+        #expect(throws: BackendError.hardware(-1)) { try backend.applyProfile(preview.id) }
+        #expect(hardware.routes == Routes(input: "usb-mic-private", output: "bt"))
+        #expect(store.settings.activeProfileID == "work")
+        #expect(hardware.writes.map(\.toUID) == ["bt", "wired", "usb-mic-private"])
+    }
+
+    @Test func previewAndUndoRejectExternalRouteChanges() throws {
+        let hardware = TestHAL()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store)
+        var settings = store.settings
+        settings.profiles[1].outputUID = "wired"
+        try backend.updateSettings(settings)
+        let preview = try backend.previewProfile("music")
+        hardware.routes.output = "speaker"
+        #expect(throws: BackendError.staleObservation) { try backend.applyProfile(preview.id) }
+        let fresh = try backend.previewProfile("music")
+        try backend.applyProfile(fresh.id)
+        try backend.undoProfile()
+        #expect(hardware.routes.output == "speaker")
+        #expect(store.settings.activeProfileID == "work")
+        let second = try backend.previewProfile("music")
+        try backend.applyProfile(second.id)
+        hardware.routes.output = "bt"
+        #expect(throws: BackendError.staleObservation) { try backend.undoProfile() }
+        #expect(hardware.routes.output == "bt")
+    }
+
+    @Test func meetingMixDoesNotOverwriteChangedUserGain() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store, mixer: mixer)
+        var settings = store.settings
+        let bundle = "example.player"
+        settings.profiles[0].meetingLevels[bundle] = 0.15
+        settings.profiles[0].appMixes[bundle] = AppMix(gain: 0.9)
+        settings.profiles[0].managedGainCeiling = 0.8
+        try backend.updateSettings(settings)
+        try backend.enableMixing(for: bundle)
+        backend.refresh()
+        #expect(mixer.requests[bundle]?.gain == 0.8)
+        backend.setMeetingMode(true)
+        backend.refresh()
+        #expect(mixer.requests[bundle]?.gain == 0.15)
+        settings.profiles[0].appMixes[bundle] = AppMix(gain: 0.6)
+        try backend.updateSettings(settings)
+        backend.setMeetingMode(false)
+        backend.refresh()
+        #expect(mixer.requests[bundle]?.gain == 0.6)
+    }
+
+    @Test func logRedactsDeviceIdentityAndExpiresOnDisk() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("settings.json")
+        let hardware = TestHAL()
+        let store = try LocalStore(file: file)
+        let backend = AudioBackend(hardware: hardware, store: store)
+        let start = Date.now
+        backend.refresh(at: start)
+        hardware.routes.input = "bt"
+        backend.refresh(at: start)
+        let serialized = String(decoding: try store.exportIncidents(at: start), as: UTF8.self)
+        #expect(serialized.contains("BT_QUALITY_RISK"))
+        #expect(!serialized.contains("usb-mic-private"))
+        #expect(!serialized.contains("Desk microphone"))
+        backend.refresh(at: start.addingTimeInterval(8 * 86_400))
+        let reopened = try LocalStore(file: file)
+        #expect(reopened.incidents(at: start).isEmpty)
+    }
+
+    @Test func inventoryFailureCannotPresentReady() throws {
+        let hardware = TestHAL()
+        let backend = AudioBackend(hardware: hardware, store: try LocalStore())
+        #expect(backend.refresh().status == .verified)
+        hardware.unknown = true
+        #expect(backend.refresh().status == .unknown)
+        #expect(backend.preflight().outputAvailable == nil)
+    }
+
+    @Test func bypassCancelsMicTestAndBlocksAnother() async throws {
+        let hardware = TestHAL()
+        let backend = AudioBackend(hardware: hardware, store: try LocalStore())
+        hardware.onMicStart = { [weak backend] in try? backend?.emergencyBypass() }
+        await #expect(throws: CancellationError.self) {
+            try await backend.runMicrophoneTest(on: "usb-mic-private")
+        }
+        #expect(backend.mode == .bypassed)
+        await #expect(throws: BackendError.unsupported) {
+            try await backend.runMicrophoneTest(on: "usb-mic-private")
+        }
+    }
+}

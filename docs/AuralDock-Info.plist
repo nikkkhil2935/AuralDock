@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>AuralDock</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.auraldock.app</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>AuralDock</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>27.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>AuralDock measures transient input levels only when you run an explicit microphone test. No audio is recorded or saved.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>AuralDock captures selected app audio solely to apply per-app volume, equalizer, and routing locally on your Mac.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>AuralDock shows a local camera preview thumbnail only when you turn on camera preflight.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.auraldock.app.deeplink</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>auraldock</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

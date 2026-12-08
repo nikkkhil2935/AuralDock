@@ -1,4 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#dc2626"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">A</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="shieldFill" x1="12" y1="8" x2="52" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="waveStroke" x1="20" y1="22" x2="44" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#shieldFill)"/>
+  <path d="M32 10L49 16.5V30.5C49 41.2 41.8 49.9 32 54C22.2 49.9 15 41.2 15 30.5V16.5L32 10Z" fill="#0B1220" stroke="#334155" stroke-width="2"/>
+  <path d="M23 32V28M27.5 36V24M32 39V21M36.5 35V25M41 32V28" stroke="url(#waveStroke)" stroke-width="2.6" stroke-linecap="round"/>
 </svg>

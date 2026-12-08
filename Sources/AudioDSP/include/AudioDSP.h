@@ -1,0 +1,33 @@
+#ifndef AURALDOCK_AUDIO_DSP_H
+#define AURALDOCK_AUDIO_DSP_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct ADDSP ADDSP;
+
+ADDSP *ad_dsp_create(double sampleRate);
+void ad_dsp_destroy(ADDSP *dsp);
+void ad_dsp_set_gain(ADDSP *dsp, float gain);
+bool ad_dsp_set_eq(ADDSP *dsp, const double gains[5], bool bypassed);
+void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames);
+
+#ifdef __APPLE__
+#include <CoreAudio/CoreAudio.h>
+
+typedef struct ADIO ADIO;
+
+ADIO *ad_io_create(double sampleRate, unsigned mode);
+void ad_io_destroy(ADIO *io);
+void ad_io_enable(ADIO *io, bool enabled);
+ADDSP *ad_io_dsp(ADIO *io);
+float ad_io_peak(ADIO *io);
+uint64_t ad_io_frames(ADIO *io);
+bool ad_io_failed(ADIO *io);
+OSStatus ad_io_install(AudioObjectID device, ADIO *io, AudioDeviceIOProcID *token);
+OSStatus ad_io_disable_streams(AudioObjectID device, AudioDeviceIOProcID token,
+                               AudioObjectPropertyScope scope, uint32_t count);
+#endif
+
+#endif

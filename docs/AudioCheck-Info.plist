@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.auraldock.audio-check</string>
+    <key>CFBundleName</key>
+    <string>AuralDock Audio Check</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>AuralDock measures the level of the microphone you select for this test.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>AuralDock captures the app audio you select to test volume, EQ, and routing on this Mac.</string>
+</dict>
+</plist>

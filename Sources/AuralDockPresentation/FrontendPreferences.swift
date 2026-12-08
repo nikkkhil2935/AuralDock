@@ -1,0 +1,267 @@
+import Foundation
+
+public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
+    case general
+    case devices
+    case profiles
+    case mixer
+    case effects
+    case automation
+    case notch
+    case diagnostics
+    case privacy
+    case license
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .general: "General"
+        case .devices: "Devices"
+        case .profiles: "Profiles"
+        case .mixer: "Mixer"
+        case .effects: "Effects"
+        case .automation: "Automation"
+        case .notch: "Notch"
+        case .diagnostics: "Diagnostics"
+        case .privacy: "Privacy"
+        case .license: "License"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .general: "gearshape"
+        case .devices: "hifispeaker.2"
+        case .profiles: "person.2.crop.square.stack"
+        case .mixer: "slider.vertical.3"
+        case .effects: "waveform.path.ecg"
+        case .automation: "bolt.badge.clock"
+        case .notch: "macbook"
+        case .diagnostics: "stethoscope"
+        case .privacy: "hand.raised"
+        case .license: "key.horizontal"
+        }
+    }
+}
+
+public enum PanelTab: String, CaseIterable, Identifiable, Sendable {
+    case overview
+    case devices
+    case mixer
+    case profiles
+    case diagnostics
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .overview: "Overview"
+        case .devices: "Devices"
+        case .mixer: "Mixer"
+        case .profiles: "Profiles"
+        case .diagnostics: "Diagnostics"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .overview: "waveform.circle"
+        case .devices: "speaker.wave.2"
+        case .mixer: "slider.horizontal.3"
+        case .profiles: "square.stack"
+        case .diagnostics: "stethoscope"
+        }
+    }
+}
+
+public enum PauseDurationPreset: String, CaseIterable, Identifiable, Sendable {
+    case fifteenMinutes
+    case fortyFiveMinutes
+    case twoHours
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .fifteenMinutes: "15 minutes"
+        case .fortyFiveMinutes: "45 minutes (call)"
+        case .twoHours: "2 hours"
+        }
+    }
+
+    public var interval: TimeInterval {
+        switch self {
+        case .fifteenMinutes: 15 * 60
+        case .fortyFiveMinutes: 45 * 60
+        case .twoHours: 2 * 60 * 60
+        }
+    }
+}
+
+public enum ShortcutAction: String, CaseIterable, Identifiable, Codable, Sendable {
+    case togglePanel
+    case runPreflight
+    case emergencyBypass
+    case toggleMeetingMode
+    case toggleInputGuard
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .togglePanel: "Open AuralDock panel"
+        case .runPreflight: "Run Call Ready check"
+        case .emergencyBypass: "Emergency bypass"
+        case .toggleMeetingMode: "Toggle Meeting Mix"
+        case .toggleInputGuard: "Toggle Input Guard"
+        }
+    }
+}
+
+public struct ShortcutBinding: Codable, Equatable, Sendable {
+    public var key: String
+    public var command: Bool
+    public var option: Bool
+    public var shift: Bool
+    public var control: Bool
+
+    public init(key: String, command: Bool = true, option: Bool = true, shift: Bool = false, control: Bool = false) {
+        self.key = key.uppercased()
+        self.command = command
+        self.option = option
+        self.shift = shift
+        self.control = control
+    }
+
+    public var displayLabel: String {
+        var prefix = ""
+        if control { prefix += "⌃" }
+        if option { prefix += "⌥" }
+        if shift { prefix += "⇧" }
+        if command { prefix += "⌘" }
+        return prefix + key.uppercased()
+    }
+
+    public var isValid: Bool {
+        !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (command || option || control)
+    }
+
+    public static let defaults: [ShortcutAction: ShortcutBinding] = [
+        .togglePanel: ShortcutBinding(key: "A", command: true, option: true),
+        .runPreflight: ShortcutBinding(key: "R", command: true, option: true),
+        .emergencyBypass: ShortcutBinding(key: "B", command: true, option: true, shift: true),
+        .toggleMeetingMode: ShortcutBinding(key: "M", command: true, option: true),
+        .toggleInputGuard: ShortcutBinding(key: "G", command: true, option: true),
+    ]
+}
+
+public enum LicenseStatus: Equatable, Sendable {
+    case trialActive(daysRemaining: Int)
+    case trialExpired
+    case licensed(maskedKey: String)
+
+    public var label: String {
+        switch self {
+        case let .trialActive(days):
+            days == 1 ? "Trial: 1 day left" : "Trial: \(days) days left"
+        case .trialExpired:
+            "Trial ended"
+        case let .licensed(masked):
+            "Licensed (\(masked))"
+        }
+    }
+}
+
+public struct FrontendPreferences: Codable, Equatable, Sendable {
+    public var notchEnabled: Bool = true
+    public var notchHoverToExpand: Bool = false
+    public var notchAutoHideWhenIdle: Bool = false
+    public var transientHUDEnabled: Bool = true
+    public var quietNotifications: Bool = false
+    public var showDockIconWithSettings: Bool = false
+    public var launchAtLoginRequested: Bool = false
+    public var cameraPreviewOptIn: Bool = false
+    public var ignoredBundleIDs: Set<String> = []
+    public var extraMeetingBundleIDs: Set<String> = []
+    public var shortcutBindings: [ShortcutAction: ShortcutBinding] = ShortcutBinding.defaults
+    public var trialStartedAt: Date?
+    public var licenseKey: String?
+    public var licenseActivatedAt: Date?
+    public var onboardingDismissed: Bool = false
+    public var compactInCallMode: Bool = true
+
+    public init() {}
+
+    public func shortcutConflicts() -> Set<ShortcutAction> {
+        var bySignature: [String: [ShortcutAction]] = [:]
+        for action in ShortcutAction.allCases {
+            guard let binding = shortcutBindings[action], binding.isValid else { continue }
+            bySignature[binding.displayLabel, default: []].append(action)
+        }
+        return Set(bySignature.values.filter { $0.count > 1 }.flatMap { $0 })
+    }
+
+    public func licenseStatus(at date: Date = .now) -> LicenseStatus {
+        if let licenseKey, Self.isPlausibleLicenseKey(licenseKey) {
+            return .licensed(maskedKey: Self.maskLicenseKey(licenseKey))
+        }
+        let start = trialStartedAt ?? date
+        let elapsedDays = max(0, Int(date.timeIntervalSince(start) / 86_400))
+        let remaining = 7 - elapsedDays
+        if remaining > 0 {
+            return .trialActive(daysRemaining: remaining)
+        }
+        return .trialExpired
+    }
+
+    public static func isPlausibleLicenseKey(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let parts = trimmed.split(separator: "-")
+        guard parts.count == 4, parts[0] == "AURAL" else { return false }
+        return parts.dropFirst().allSatisfy { segment in
+            segment.count == 4 && segment.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        }
+    }
+
+    public static func maskLicenseKey(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard let last = trimmed.split(separator: "-").last else { return "****" }
+        return "AURAL-••••-\(last)"
+    }
+}
+
+@MainActor
+public final class PreferencesStore {
+    private let file: URL?
+    public private(set) var preferences: FrontendPreferences
+
+    public init(file: URL? = nil, now: Date = .now) {
+        self.file = file
+        if let file, let data = try? Data(contentsOf: file),
+           let decoded = try? JSONDecoder().decode(FrontendPreferences.self, from: data) {
+            self.preferences = decoded
+        } else {
+            var initial = FrontendPreferences()
+            initial.trialStartedAt = now
+            self.preferences = initial
+        }
+        if self.preferences.trialStartedAt == nil {
+            self.preferences.trialStartedAt = now
+        }
+    }
+
+    public func update(_ transform: (inout FrontendPreferences) -> Void) throws {
+        var next = preferences
+        transform(&next)
+        if let file {
+            let folder = file.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(next).write(to: file, options: .atomic)
+        }
+        preferences = next
+    }
+}

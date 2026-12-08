@@ -1,0 +1,530 @@
+import Foundation
+
+public struct BackendSnapshot: Sendable {
+    public let inventory: Inventory?
+    public let profile: Profile
+    public let processes: [AudioProcess]?
+    public let mixer: [String: MixerHealth]
+    public let mode: BackendMode
+    public let meetingMode: Bool
+    public let status: CheckState
+    public let lastVerifiedAt: Date?
+    public let issues: [Incident.Code]
+    public let storageNeedsAttention: Bool
+}
+
+public enum BackendMode: Equatable, Sendable {
+    case active, paused(until: Date), manualHold, bypassed
+}
+
+public struct RouteChange: Equatable, Sendable {
+    public let direction: Direction
+    public let fromUID: String?
+    public let toUID: String
+}
+
+public struct ProfilePreview: Sendable {
+    public let id: UUID
+    public let profile: Profile
+    public let changes: [RouteChange]
+    public let unavailableDirections: [Direction]
+}
+
+@MainActor
+public final class AudioBackend {
+    private struct Recovery {
+        let expectedUID: String
+        let direction: Direction
+    }
+
+    private struct PendingProfile {
+        let preview: ProfilePreview
+        let settings: Settings
+        let routes: Routes
+        let expiresAt: Date
+    }
+
+    private struct UndoProfile {
+        let settings: Settings
+        let changes: [RouteChange]
+        let expectedSettings: Settings
+        let expectedRoutes: Routes
+    }
+
+    public let store: LocalStore
+    private let hardware: any AudioHardware
+    private let mixer: (any AudioMixer)?
+    private var armedApps: Set<String> = []
+    private var failedApps: Set<String> = []
+    private var managedOutputs: [String: String] = [:]
+    private var lastInventory: Inventory?
+    private var pending: [Direction: Recovery] = [:]
+    private var attempts: [Date] = []
+    private var preview: PendingProfile?
+    private var undo: UndoProfile?
+    private var storageNeedsAttention = false
+    private var bluetoothRisk = false
+    private var previousInputWasMuted = false
+    private var lastVerifiedAt: Date?
+    private var cleanupPending = false
+    private var cancelTest: (() -> Void)?
+    private(set) public var mode: BackendMode = .active
+    private(set) public var meetingMode = false
+
+    public init(hardware: any AudioHardware, store: LocalStore, mixer: (any AudioMixer)? = nil) {
+        self.hardware = hardware
+        self.store = store
+        self.mixer = mixer
+    }
+
+    public var mixerAvailable: Bool { mixer != nil }
+    public var profile: Profile { store.settings.activeProfile ?? Profile.templates[0] }
+
+    @discardableResult
+    public func refresh(at date: Date = .now) -> BackendSnapshot {
+        if case let .paused(until) = mode, date >= until { mode = .active }
+        do { try store.prune(at: date) } catch { storageNeedsAttention = true }
+        if cleanupPending {
+            do { try mixer?.releaseAll(); cleanupPending = false }
+            catch { return snapshot(lastInventory, processes: nil, issues: [.tapError]) }
+        }
+
+        guard var current = try? hardware.inventory() else {
+            for bundleID in armedApps { mixer?.suspend(bundleID) }
+            return snapshot(nil, processes: nil, issues: [])
+        }
+        var issues: [Incident.Code] = []
+
+        if let before = lastInventory { observeTransition(from: before, to: current, at: date) }
+        if mode == .active {
+            for direction in Direction.allCases {
+                guard mode == .active, let recovery = pending[direction] else { continue }
+                let decision = RecoveryPolicy.evaluate(direction, lostUID: recovery.expectedUID,
+                                                       inventory: current, profile: profile)
+                if let uid = decision.targetUID {
+                    if current.routes[direction] == uid {
+                        pending.removeValue(forKey: direction)
+                    } else if direction == .input, previousInputWasMuted ||
+                                current.routes.input.flatMap(hardware.inputIsMuted) == true {
+                        record(decision.code, .held, direction, current, uid, at: date)
+                    } else if recover(recovery, decision: decision, target: uid, current: &current, at: date) {
+                        pending.removeValue(forKey: direction)
+                    }
+                } else {
+                    record(decision.code, .held, direction, current, nil, at: date)
+                }
+            }
+        }
+        for direction in Direction.allCases where current.endpoint(current.routes[direction], for: direction) == nil ||
+            pending[direction] != nil {
+            issues.append(direction == .input ? .inputMissing : .outputMissing)
+        }
+        if profile.guardInput, current.routes.input != profile.inputUID,
+           !issues.contains(.inputMissing) { issues.append(.inputChanged) }
+        if mode == .manualHold { issues.append(.routeConflict) }
+
+        let risk = preflight(in: current).bluetoothQualityRisk == true
+        if risk && !bluetoothRisk { record(.bluetoothQualityRisk, .observed, nil, current, nil, at: date) }
+        bluetoothRisk = risk
+        if risk { issues.append(.bluetoothQualityRisk) }
+
+        // A failed write may still have changed hardware. Base the next observation on a fresh read.
+        if pending[.input] == nil {
+            previousInputWasMuted = current.routes.input.flatMap(hardware.inputIsMuted) == true
+        }
+        lastInventory = current
+        if Direction.allCases.allSatisfy({ current.endpoint(current.routes[$0], for: $0) != nil }) {
+            lastVerifiedAt = date
+        }
+        let processes = try? hardware.processes()
+        reconcileMixer(in: current, processes: processes, at: date)
+        if !failedApps.isEmpty { issues.append(.tapError) }
+        return snapshot(current, processes: processes, issues: issues)
+    }
+
+    public func selectDefault(_ uid: String, for direction: Direction) throws {
+        let before = try hardware.inventory()
+        try writeRoute(uid, for: direction, expected: before.routes[direction])
+        pending.removeValue(forKey: direction)
+        if mode != .bypassed { mode = .manualHold }
+        if direction == .input { previousInputWasMuted = hardware.inputIsMuted(uid) == true }
+        lastInventory = try? hardware.inventory()
+        preview = nil
+        undo = nil
+    }
+
+    public func resumeGuard() {
+        guard mode != .bypassed else { return }
+        mode = .active
+        attempts.removeAll()
+        if let current = try? hardware.inventory(), let uid = current.routes.input,
+           let muted = hardware.inputIsMuted(uid) { previousInputWasMuted = muted }
+        if profile.guardInput, let uid = profile.inputUID {
+            pending[.input] = Recovery(expectedUID: uid, direction: .input)
+        }
+    }
+
+    public func pause(until date: Date) {
+        if mode != .bypassed { mode = .paused(until: date) }
+    }
+
+    public func emergencyBypass() throws {
+        mode = .bypassed
+        cancelTest?()
+        armedApps.removeAll()
+        failedApps.removeAll()
+        managedOutputs.removeAll()
+        pending.removeAll()
+        attempts.removeAll()
+        lastInventory = nil
+        previousInputWasMuted = false
+        preview = nil
+        undo = nil
+        cleanupPending = true
+        try mixer?.releaseAll()
+        cleanupPending = false
+    }
+
+    public func exitBypass() throws {
+        guard mode == .bypassed else { return }
+        if cleanupPending { try emergencyBypass() }
+        mode = .manualHold
+    }
+
+    public func setMeetingMode(_ enabled: Bool) { meetingMode = enabled }
+
+    public func updateSettings(_ settings: Settings) throws {
+        guard settings.activeProfileID == store.settings.activeProfileID else {
+            throw BackendError.invalidSettings
+        }
+        let changedPolicy = profile != settings.activeProfile
+        try store.update(settings)
+        if changedPolicy {
+            pending.removeValue(forKey: .input)
+            attempts.removeAll()
+        }
+        preview = nil
+        undo = nil
+    }
+
+    public func previewProfile(_ id: String, at date: Date = .now) throws -> ProfilePreview {
+        guard let profile = store.settings.profiles.first(where: { $0.id == id }) else {
+            throw BackendError.invalidSettings
+        }
+        let inventory = try hardware.inventory()
+        var changes: [RouteChange] = []
+        var unavailable: [Direction] = []
+        for direction in Direction.allCases {
+            guard let uid = direction == .input ? profile.inputUID : profile.outputUID else { continue }
+            if inventory.endpoint(uid, for: direction) == nil { unavailable.append(direction) }
+            if inventory.routes[direction] != uid {
+                changes.append(RouteChange(direction: direction, fromUID: inventory.routes[direction], toUID: uid))
+            }
+        }
+        let result = ProfilePreview(id: UUID(), profile: profile, changes: changes,
+                                    unavailableDirections: unavailable)
+        preview = PendingProfile(preview: result, settings: store.settings, routes: inventory.routes,
+                                 expiresAt: date.addingTimeInterval(60))
+        return result
+    }
+
+    public func applyProfile(_ token: UUID, at date: Date = .now) throws {
+        guard let preview, preview.preview.id == token, preview.expiresAt > date,
+              preview.settings == store.settings, try hardware.inventory().routes == preview.routes else {
+            throw BackendError.staleObservation
+        }
+        self.preview = nil
+        guard preview.preview.unavailableDirections.isEmpty else { throw BackendError.deviceUnavailable }
+        var settings = store.settings
+        settings.activeProfileID = preview.preview.profile.id
+        let previousSettings = store.settings
+        let appliedRoutes = try perform(preview.preview.changes, initial: preview.routes,
+                                        settings: settings, at: date)
+        undo = UndoProfile(settings: previousSettings, changes: preview.preview.changes,
+                           expectedSettings: settings, expectedRoutes: appliedRoutes)
+        pending.removeAll()
+        attempts.removeAll()
+        lastInventory = try? hardware.inventory()
+        if mode != .bypassed { mode = .active }
+    }
+
+    public func undoProfile(at date: Date = .now) throws {
+        guard let undo, store.settings == undo.expectedSettings,
+              try hardware.inventory().routes == undo.expectedRoutes else {
+            throw BackendError.staleObservation
+        }
+        let reverse = try undo.changes.reversed().map { change in
+            guard let uid = change.fromUID else { throw BackendError.deviceUnavailable }
+            return RouteChange(direction: change.direction, fromUID: change.toUID, toUID: uid)
+        }
+        _ = try perform(reverse, initial: undo.expectedRoutes, settings: undo.settings, at: date)
+        self.undo = nil
+        pending.removeAll()
+        attempts.removeAll()
+        lastInventory = try? hardware.inventory()
+    }
+
+    public func preflight() -> Preflight { preflight(in: try? hardware.inventory()) }
+
+    public func runMicrophoneTest(on uid: String) async throws -> Double {
+        guard mode != .bypassed else { throw BackendError.unsupported }
+        return try await runTest {
+            do { return try await self.hardware.testMicrophone(uid) }
+            catch BackendError.permissionDenied {
+                self.record(.permissionDenied, .held, .input, nil, nil, at: .now)
+                throw BackendError.permissionDenied
+            }
+        }
+    }
+
+    public func playTestTone(on uid: String) async throws {
+        guard mode != .bypassed else { throw BackendError.unsupported }
+        try await runTest { try await self.hardware.playTestTone(uid) }
+    }
+
+    public func outputControls(on uid: String) throws -> OutputControls { try hardware.outputControls(uid) }
+
+    @discardableResult
+    public func setOutputVolume(_ value: Double, on uid: String) throws -> OutputControls {
+        guard (0...1).contains(value) else { throw BackendError.invalidSettings }
+        return try hardware.setOutputVolume(value, on: uid)
+    }
+
+    @discardableResult
+    public func setOutputBalance(_ value: Double, on uid: String) throws -> OutputControls {
+        guard (0...1).contains(value) else { throw BackendError.invalidSettings }
+        return try hardware.setOutputBalance(value, on: uid)
+    }
+
+    @discardableResult
+    public func setOutputMute(_ muted: Bool, on uid: String) throws -> OutputControls {
+        try hardware.setOutputMute(muted, on: uid)
+    }
+
+    public func enableMixing(for bundleID: String) throws {
+        guard mixer != nil, mode != .bypassed else { throw BackendError.mixerDisabled }
+        guard !bundleID.isEmpty else { throw BackendError.processUnavailable }
+        armedApps.insert(bundleID)
+        failedApps.remove(bundleID)
+    }
+
+    public func disableMixing(for bundleID: String) throws {
+        // If release fails, keep the app armed but held so the user can retry cleanup.
+        failedApps.insert(bundleID)
+        mixer?.suspend(bundleID)
+        try mixer?.release(bundleID)
+        armedApps.remove(bundleID)
+        failedApps.remove(bundleID)
+        managedOutputs.removeValue(forKey: bundleID)
+    }
+
+    private func runTest<Value: Sendable>(_ operation: @escaping @MainActor () async throws -> Value) async throws -> Value {
+        guard cancelTest == nil else { throw BackendError.testInProgress }
+        let task = Task {
+            try Task.checkCancellation()
+            return try await operation()
+        }
+        cancelTest = { task.cancel() }
+        defer { cancelTest = nil }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
+
+    private func preflight(in inventory: Inventory?) -> Preflight {
+        let input = inventory?.endpoint(inventory?.routes.input, for: .input)
+        let output = inventory?.endpoint(inventory?.routes.output, for: .output)
+        let risk = input != nil && output != nil ?
+            (input?.transport == .bluetooth && output?.transport == .bluetooth) : nil
+        let availableInputs = inventory?.devices.filter {
+            $0.supports(.input) && $0.transport != .bluetooth && $0.transport != .unknown
+        } ?? []
+        return Preflight(inputAvailable: inventory.map { _ in input != nil },
+                         outputAvailable: inventory.map { _ in output != nil },
+                         microphonePermission: hardware.microphonePermission, bluetoothQualityRisk: risk,
+                         suggestedInput: risk == true ? availableInputs.first : nil)
+    }
+
+    private func observeTransition(from before: Inventory, to now: Inventory, at date: Date) {
+        guard mode != .bypassed else { return }
+        for direction in Direction.allCases {
+            guard let old = before.routes[direction], old != now.routes[direction] else { continue }
+            let lost = before.endpoint(old, for: direction) != nil && now.endpoint(old, for: direction) == nil
+            let next = now.routes[direction]
+            if direction == .output, lost {
+                // Preserve the intended endpoint if macOS cascades through multiple failed fallbacks.
+                if pending[.output] == nil { pending[.output] = Recovery(expectedUID: old, direction: direction) }
+                record(.outputMissing, .observed, direction, now, nil, at: date)
+            } else if direction == .input, profile.guardInput, let preferred = profile.inputUID,
+                      old == preferred, lost || (next != nil && before.endpoint(next, for: direction) == nil) {
+                pending[.input] = Recovery(expectedUID: preferred, direction: direction)
+                record(lost ? .inputMissing : .inputChanged, .observed, direction, now, preferred, at: date)
+            } else {
+                pending.removeValue(forKey: direction)
+                if mode == .active { mode = .manualHold }
+                record(.routeConflict, .held, direction, now, nil, at: date)
+            }
+        }
+        // Some drivers keep a dead endpoint set as the default until a different one is selected.
+        for direction in Direction.allCases {
+            guard let old = before.routes[direction], old == now.routes[direction],
+                  before.endpoint(old, for: direction) != nil, now.endpoint(old, for: direction) == nil,
+                  direction == .output || (profile.guardInput && old == profile.inputUID) else { continue }
+            if pending[direction] == nil { pending[direction] = Recovery(expectedUID: old, direction: direction) }
+        }
+    }
+
+    private func recover(_ recovery: Recovery, decision: RecoveryDecision, target: String,
+                         current: inout Inventory, at date: Date) -> Bool {
+        let direction = recovery.direction
+        let observed = current
+        attempts = attempts.filter { abs(date.timeIntervalSince($0)) < 10 }
+        guard attempts.count < 2 else {
+            mode = .manualHold
+            record(.routeConflict, .held, direction, observed, target, at: date)
+            return false
+        }
+        attempts.append(date)
+        do {
+            try writeRoute(target, for: direction, expected: observed.routes[direction])
+            current = try hardware.inventory()
+            guard current.routes[direction] == target,
+                  current.endpoint(target, for: direction) != nil else { throw BackendError.verificationFailed }
+            record(decision.code, decision.usesFallback ? .approvedFallback : .restored,
+                   direction, observed, target, at: date)
+            return true
+        } catch {
+            if let latest = try? hardware.inventory() { current = latest }
+            if current.routes[direction] != observed.routes[direction] {
+                mode = .manualHold
+            }
+            record(decision.code, .failed, direction, observed, target, at: date)
+            return false
+        }
+    }
+
+    private func writeRoute(_ uid: String, for direction: Direction, expected: String?,
+                            didWrite: () -> Void = {}) throws {
+        let now = try hardware.inventory()
+        guard now.routes[direction] == expected else { throw BackendError.staleObservation }
+        guard now.endpoint(uid, for: direction) != nil else { throw BackendError.deviceUnavailable }
+        if uid != expected {
+            try hardware.setDefault(uid, for: direction)
+            didWrite()
+        }
+        let readback = try hardware.inventory()
+        guard readback.routes[direction] == uid, readback.endpoint(uid, for: direction) != nil else {
+            throw BackendError.verificationFailed
+        }
+    }
+
+    private func perform(_ changes: [RouteChange], initial: Routes, settings: Settings,
+                         at date: Date) throws -> Routes {
+        var attempted: [RouteChange] = []
+        var expected = initial
+        do {
+            for change in changes {
+                guard try hardware.inventory().routes == expected else { throw BackendError.staleObservation }
+                try writeRoute(change.toUID, for: change.direction, expected: change.fromUID) {
+                    attempted.append(change)
+                }
+                if change.direction == .input { expected.input = change.toUID }
+                else { expected.output = change.toUID }
+            }
+            guard try hardware.inventory().routes == expected else { throw BackendError.staleObservation }
+            try store.update(settings, at: date)
+            return expected
+        } catch let failure {
+            var rolledBack = true
+            for change in attempted.reversed() {
+                guard let current = try? hardware.inventory() else { rolledBack = false; continue }
+                guard current.routes[change.direction] == change.toUID else { continue }
+                guard let old = change.fromUID else { rolledBack = false; continue }
+                do { try writeRoute(old, for: change.direction, expected: change.toUID) }
+                catch { rolledBack = false }
+            }
+            if !rolledBack {
+                if mode != .bypassed { mode = .manualHold }
+                record(.routeConflict, .failed, nil, try? hardware.inventory(), nil, at: date)
+                throw BackendError.cleanupFailed
+            }
+            throw failure
+        }
+    }
+
+    private func reconcileMixer(in inventory: Inventory, processes: [AudioProcess]?, at date: Date) {
+        guard let mixer, mode != .bypassed else { return }
+        for bundle in armedApps.sorted() {
+            guard !failedApps.contains(bundle) else {
+                mixer.suspend(bundle)
+                continue
+            }
+            let mix = profile.appMixes[bundle] ?? AppMix()
+            let uid = mix.outputUID ?? inventory.routes.output
+            guard let uid, inventory.endpoint(uid, for: .output) != nil,
+                  mix.outputUID != nil || pending[.output] == nil,
+                  let processes else {
+                mixer.suspend(bundle)
+                continue
+            }
+            if case .paused = mode {
+                if managedOutputs[bundle] != uid { mixer.suspend(bundle) }
+                continue
+            }
+            let matching = processes.filter { $0.bundleID == bundle }
+            do {
+                if matching.isEmpty {
+                    try mixer.release(bundle)
+                    managedOutputs.removeValue(forKey: bundle)
+                    continue
+                }
+                let gain = mix.effectiveGain(ceiling: profile.managedGainCeiling,
+                                             meetingLevel: meetingMode ? profile.meetingLevels[bundle] : nil)
+                try mixer.apply(MixerRequest(bundleID: bundle, processes: matching, outputUID: uid,
+                                             gain: gain,
+                                             equalizer: profile.equalizers[uid] ?? Equalizer()))
+                if mixer.health(bundle) == .failed { throw BackendError.verificationFailed }
+                managedOutputs[bundle] = uid
+            } catch {
+                mixer.suspend(bundle)
+                failedApps.insert(bundle)
+                // Fail open only when no mute was requested and the intended route is still the system route.
+                if !mix.muted, mix.gain > 0, profile.managedGainCeiling > 0,
+                   !meetingMode || profile.meetingLevels[bundle] != 0,
+                   let latest = try? hardware.inventory(), latest.routes.output == uid,
+                   latest.endpoint(uid, for: .output) != nil {
+                    try? mixer.release(bundle)
+                }
+                record(.tapError, .failed, .output, inventory, uid, at: date)
+            }
+        }
+    }
+
+    private func record(_ code: Incident.Code, _ result: Incident.Result, _ direction: Direction?,
+                        _ inventory: Inventory?, _ target: String?, at date: Date) {
+        let observed = direction.flatMap { inventory?.routes[$0] }
+        do {
+            try store.record(code, result, direction: direction,
+                             observed: inventory?.devices.first { $0.id == observed }?.transport,
+                             target: inventory?.devices.first { $0.id == target }?.transport, at: date)
+        } catch { storageNeedsAttention = true }
+    }
+
+    private func snapshot(_ inventory: Inventory?, processes: [AudioProcess]?,
+                          issues: [Incident.Code]) -> BackendSnapshot {
+        let status: CheckState
+        switch mode {
+        case .paused, .bypassed: status = .paused
+        case .active, .manualHold:
+            if inventory == nil { status = .unknown }
+            else if issues == [.bluetoothQualityRisk] { status = .inferred }
+            else if !issues.isEmpty { status = .attention }
+            else { status = .verified }
+        }
+        let health = Dictionary(uniqueKeysWithValues: armedApps.map {
+            ($0, failedApps.contains($0) ? .failed : mixer?.health($0) ?? .waitingForAudio)
+        })
+        return BackendSnapshot(inventory: inventory, profile: profile, processes: processes,
+                               mixer: health, mode: mode, meetingMode: meetingMode, status: status,
+                               lastVerifiedAt: lastVerifiedAt, issues: issues,
+                               storageNeedsAttention: storageNeedsAttention)
+    }
+}

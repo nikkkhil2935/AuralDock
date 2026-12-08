@@ -1,0 +1,231 @@
+#if os(macOS)
+import CoreAudio
+import Foundation
+import AuralDockCore
+
+@MainActor
+final class ProcessTapMixer: AudioMixer {
+    private let hal: CoreAudioHAL
+    private var sessions: [String: TapSession] = [:]
+    private var retiring: [TapSession] = []
+
+    init(hal: CoreAudioHAL) { self.hal = hal }
+
+    func apply(_ request: MixerRequest) throws {
+        try drainRetiring()
+        let processes = request.processes.sorted { $0.id < $1.id }
+        let output = try hal.resolve(request.outputUID, for: .output)
+        let outputFormat = try TapSession.outputFormat(output)
+        let old = sessions[request.bundleID]
+        let sourceIDs = processes.map(\.id)
+        let identities = processes.map(\.pid)
+        if let old, old.sourceIDs == sourceIDs, old.identities == identities, old.output == output,
+           old.outputUID == request.outputUID, old.rate == outputFormat.mSampleRate,
+           !old.isFailed {
+            try old.update(request)
+            return
+        }
+
+        guard processes.contains(where: \.isPlaying) ||
+              (old?.hasRendered == true && old?.sourceIDs == sourceIDs && old?.identities == identities) else {
+            if let old {
+                old.pause()
+                if old.sourceIDs != sourceIDs || old.identities != identities {
+                    try release(request.bundleID)
+                }
+            }
+            return
+        }
+        guard let bundleIDs = try? hal.processes(),
+              processes.allSatisfy({ target in
+                  bundleIDs.contains { $0.id == target.id && $0.pid == target.pid && $0.bundleID == request.bundleID }
+              }) else { throw BackendError.processUnavailable }
+
+        old?.pause()
+        guard old?.isFailed != true else { throw BackendError.verificationFailed }
+        let next = TapSession(output: output, outputUID: request.outputUID, sourceIDs: sourceIDs,
+                              identities: identities, rate: outputFormat.mSampleRate)
+        do {
+            try next.open(request)
+            if let old {
+                try old.close()
+                sessions.removeValue(forKey: request.bundleID)
+            }
+            sessions[request.bundleID] = next
+            try next.update(request)
+        } catch let failure {
+            next.pause()
+            retiring.append(next)
+            try drainRetiring()
+            throw failure
+        }
+    }
+
+    func suspend(_ bundleID: String) { sessions[bundleID]?.pause() }
+
+    func release(_ bundleID: String) throws {
+        if let old = sessions[bundleID] {
+            old.pause()
+            try old.close()
+            sessions.removeValue(forKey: bundleID)
+        }
+        try drainRetiring()
+    }
+
+    func releaseAll() throws {
+        for session in sessions.values { session.pause() }
+        for bundle in Array(sessions.keys) {
+            do {
+                try sessions[bundle]?.close()
+                sessions.removeValue(forKey: bundle)
+            } catch { continue }
+        }
+        try drainRetiring()
+        guard sessions.isEmpty else { throw BackendError.cleanupFailed }
+    }
+
+    func health(_ bundleID: String) -> MixerHealth? { sessions[bundleID]?.health }
+
+    private func drainRetiring() throws {
+        retiring = retiring.filter { session in
+            do { try session.close(); return false }
+            catch { return true }
+        }
+        if !retiring.isEmpty { throw BackendError.cleanupFailed }
+    }
+}
+
+@MainActor
+private final class TapSession {
+    let output: AudioObjectID
+    let outputUID: String
+    let sourceIDs: [AudioObjectID]
+    let identities: [Int32]
+    let rate: Double
+    private var tap = AudioObjectID(kAudioObjectUnknown)
+    private var aggregate = AudioObjectID(kAudioObjectUnknown)
+    private var io: AudioIO?
+    private var configured: MixerRequest?
+    private var lastFrameCount: UInt64 = 0
+    private var lastProgress: ContinuousClock.Instant = .now
+    private var started = false
+    private var closing = false
+
+    init(output: AudioObjectID, outputUID: String, sourceIDs: [AudioObjectID], identities: [Int32], rate: Double) {
+        self.output = output
+        self.outputUID = outputUID
+        self.sourceIDs = sourceIDs
+        self.identities = identities
+        self.rate = rate
+    }
+
+    static func outputFormat(_ output: AudioObjectID) throws -> AudioStreamBasicDescription {
+        // The first tap prototype supports dedicated stereo outputs only.
+        let outputs = try HAL.streams(output, kAudioObjectPropertyScopeOutput)
+        guard try HAL.streams(output, kAudioObjectPropertyScopeInput).isEmpty,
+              outputs.count == 1, let stream = outputs.first else {
+            throw BackendError.unsupported
+        }
+        let format = try HAL.floatFormat(stream, kAudioStreamPropertyVirtualFormat)
+        guard format.mChannelsPerFrame == 2 else { throw BackendError.unsupported }
+        return format
+    }
+
+    var hasRendered: Bool { (io?.frames ?? 0) > 0 }
+    var isFailed: Bool { closing || io?.failed == true }
+
+    var health: MixerHealth {
+        if isFailed { return .failed }
+        guard let io, io.enabled else { return .paused }
+        return io.frames > 0 ? .rendering : .waitingForAudio
+    }
+
+    func open(_ request: MixerRequest) throws {
+        guard !sourceIDs.isEmpty else { throw BackendError.processUnavailable }
+        let description = CATapDescription(stereoMixdownOfProcesses: sourceIDs)
+        description.name = "AuralDock playback"
+        description.isPrivate = true
+        description.muteBehavior = .mutedWhenTapped
+        try HAL.check(AudioHardwareCreateProcessTap(description, &tap))
+        let tapUID = try HAL.string(tap, kAudioTapPropertyUID)
+        let tapFormat = try HAL.floatFormat(tap, kAudioTapPropertyFormat)
+        guard tapFormat.mChannelsPerFrame == 2, tapFormat.mSampleRate == rate else {
+            throw BackendError.unsupported
+        }
+        let configuration: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "AuralDock private playback",
+            kAudioAggregateDeviceUIDKey: "com.auraldock.private.\(UUID().uuidString)",
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceMainSubDeviceKey: outputUID,
+            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outputUID]],
+            kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: tapUID, kAudioSubTapDriftCompensationKey: true]],
+            kAudioAggregateDeviceTapAutoStartKey: true,
+        ]
+        try HAL.check(AudioHardwareCreateAggregateDevice(configuration as CFDictionary, &aggregate))
+        let inputs = try HAL.streams(aggregate, kAudioObjectPropertyScopeInput)
+        let outputs = try HAL.streams(aggregate, kAudioObjectPropertyScopeOutput)
+        guard inputs.count == 1, outputs.count == 1, let input = inputs.first, let output = outputs.first else {
+            throw BackendError.unsupported
+        }
+        for stream in [input, output] {
+            let format = try HAL.floatFormat(stream, kAudioStreamPropertyVirtualFormat)
+            guard format.mChannelsPerFrame == 2, format.mSampleRate == rate else { throw BackendError.unsupported }
+        }
+        let io = try AudioIO(device: aggregate, rate: rate, mode: 0)
+        self.io = io
+        try io.install()
+        try io.setParameters(request)
+        try io.start()
+        configured = request
+    }
+
+    func update(_ request: MixerRequest) throws {
+        guard let io, !isFailed else { throw BackendError.verificationFailed }
+        let frames = io.frames
+        if !started || frames != lastFrameCount {
+            lastFrameCount = frames
+            lastProgress = .now
+        } else if (frames == 0 || request.processes.contains(where: \.isPlaying)),
+                  lastProgress.duration(to: .now) > .seconds(2) {
+            throw BackendError.verificationFailed
+        }
+        if configured?.gain != request.gain || configured?.equalizer != request.equalizer {
+            try io.setParameters(request)
+        }
+        configured = request
+        started = true
+        io.enabled = true
+    }
+
+    func pause() {
+        io?.enabled = false
+        started = false
+    }
+
+    func close() throws {
+        pause()
+        closing = true
+        if let io {
+            do { try io.close(); self.io = nil }
+            catch { /* Keep the callback context until HAL destroys its aggregate. */ }
+        }
+        if aggregate != kAudioObjectUnknown {
+            let status = AudioHardwareDestroyAggregateDevice(aggregate)
+            let gone = status == kAudioHardwareBadObjectError &&
+                ((try? HAL.ids(HAL.system, HAL.address(kAudioHardwarePropertyDevices)))?.contains(aggregate) == false)
+            if status == noErr || gone {
+                io?.deviceWasDestroyed()
+                io = nil
+                aggregate = kAudioObjectUnknown
+            }
+        }
+        if tap != kAudioObjectUnknown {
+            let status = AudioHardwareDestroyProcessTap(tap)
+            let gone = status == kAudioHardwareBadObjectError &&
+                ((try? HAL.ids(HAL.system, HAL.address(kAudioHardwarePropertyTapList)))?.contains(tap) == false)
+            if status == noErr || gone { tap = kAudioObjectUnknown }
+        }
+        guard tap == kAudioObjectUnknown, aggregate == kAudioObjectUnknown else { throw BackendError.cleanupFailed }
+    }
+}
+#endif

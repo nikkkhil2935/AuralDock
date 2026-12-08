@@ -1,0 +1,25 @@
+name: macOS build
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+      - run: swift build -c release --product auraldock-audio-check
+      - name: Package the Apple silicon app
+        run: |
+          bash scripts/build-app.sh
+          codesign --verify --strict --verbose=2 build/AuralDock.app
+          lipo -verify_arch arm64 build/AuralDock.app/Contents/MacOS/AuralDock
+          ditto -c -k --keepParent build/AuralDock.app build/AuralDock-macOS-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AuralDock-macOS-arm64
+          path: build/AuralDock-macOS-arm64.zip
+          if-no-files-found: error

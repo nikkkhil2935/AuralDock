@@ -1,0 +1,938 @@
+import Foundation
+import Observation
+import AuralDockCore
+
+@MainActor
+public protocol AudioRuntimeDriving: AnyObject {
+    var backend: AudioBackend { get }
+    func updates() -> AsyncStream<BackendSnapshot>
+    func start()
+    @discardableResult func refresh() -> BackendSnapshot
+    func shutdown() throws
+}
+
+public struct MixerProcessRow: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let bundleID: String?
+    public let displayName: String
+    public let category: AudioAppCategory
+    public let pids: [Int32]
+    public let isPlaying: Bool
+    public let isPinned: Bool
+    public let isIgnored: Bool
+    public let isArmed: Bool
+    public let health: MixerHealth?
+    public let mix: AppMix
+    public let meetingLevel: Double?
+    public let canArm: Bool
+}
+
+public struct ToastFeedback: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let title: String
+    public let detail: String?
+    public let allowsProfileUndo: Bool
+
+    public init(id: UUID = UUID(), title: String, detail: String? = nil, allowsProfileUndo: Bool = false) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.allowsProfileUndo = allowsProfileUndo
+    }
+}
+
+public struct TransientHUDMessage: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let symbolName: String
+    public let title: String
+    public let valueText: String?
+
+    public init(id: UUID = UUID(), symbolName: String, title: String, valueText: String? = nil) {
+        self.id = id
+        self.symbolName = symbolName
+        self.title = title
+        self.valueText = valueText
+    }
+}
+
+@MainActor
+@Observable
+public final class AuralDockViewModel {
+    private let runtime: any AudioRuntimeDriving
+    public let preferencesStore: PreferencesStore
+    private let clock: () -> Date
+    private var updatesTask: Task<Void, Never>?
+
+    public private(set) var snapshot: BackendSnapshot
+    public private(set) var preflight: Preflight
+    public private(set) var incidents: [Incident] = []
+    public private(set) var outputControls: OutputControls?
+    public private(set) var outputControlsError: String?
+    public var selectedControlOutputUID: String?
+
+    public private(set) var activePreview: ProfilePreview?
+    public private(set) var previewExpiresAt: Date?
+    public private(set) var canUndoProfile: Bool = false
+
+    public private(set) var isRunningMicTest: Bool = false
+    public private(set) var isRunningToneTest: Bool = false
+    public private(set) var micTestPeak: Double?
+    public private(set) var micTestCheckedAt: Date?
+    public private(set) var toneTestCheckedAt: Date?
+
+    public private(set) var lastError: String?
+    public private(set) var toast: ToastFeedback?
+    public private(set) var transientHUD: TransientHUDMessage?
+
+    public var selectedPanelTab: PanelTab = .overview
+    public var selectedSettingsSection: SettingsSection = .general
+    public var deviceSearchQuery: String = ""
+    public var isPanelPresented: Bool = false
+    public var isSettingsPresented: Bool = false
+    public var isOnboardingPresented: Bool = false
+    public var onSystemPrivacyRequested: (() -> Void)?
+
+    public init(
+        runtime: any AudioRuntimeDriving,
+        preferencesStore: PreferencesStore = PreferencesStore(),
+        clock: @escaping () -> Date = { .now }
+    ) {
+        self.runtime = runtime
+        self.preferencesStore = preferencesStore
+        self.clock = clock
+        let initial = runtime.backend.refresh(at: clock())
+        self.snapshot = initial
+        self.preflight = runtime.backend.preflight()
+        self.incidents = runtime.backend.store.incidents(at: clock()).reversed()
+        self.selectedControlOutputUID = initial.inventory?.routes.output
+        self.isOnboardingPresented = runtime.backend.store.settings.onboardingCompletedAt == nil &&
+            !preferencesStore.preferences.onboardingDismissed
+        reloadOutputControls()
+    }
+
+    public var backend: AudioBackend { runtime.backend }
+    public var settings: Settings { runtime.backend.store.settings }
+    public var preferences: FrontendPreferences { preferencesStore.preferences }
+    public var mixerAvailable: Bool { runtime.backend.mixerAvailable }
+
+    public var readiness: CallReadySummary {
+        CallReadinessEvaluator.evaluate(snapshot: snapshot, preflight: preflight)
+    }
+
+    public var isInCallContext: Bool {
+        if snapshot.meetingMode { return true }
+        let processes = snapshot.processes ?? []
+        return processes.contains { process in
+            process.isPlaying && AudioAppCatalog.categorize(
+                bundleID: process.bundleID,
+                extraMeetingIDs: preferences.extraMeetingBundleIDs
+            ) == .meeting
+        }
+    }
+
+    public var activeMeetingAppLabel: String? {
+        let processes = snapshot.processes ?? []
+        if let meeting = processes.first(where: {
+            $0.isPlaying && AudioAppCatalog.categorize(
+                bundleID: $0.bundleID,
+                extraMeetingIDs: preferences.extraMeetingBundleIDs
+            ) == .meeting
+        }) {
+            return AudioAppCatalog.displayName(for: meeting.bundleID)
+        }
+        return snapshot.meetingMode ? "Meeting Mix active" : nil
+    }
+
+    public var needsOnboarding: Bool {
+        settings.onboardingCompletedAt == nil && !preferences.onboardingDismissed
+    }
+
+    public var inputDevices: [Endpoint] {
+        filterDevices(direction: .input)
+    }
+
+    public var outputDevices: [Endpoint] {
+        filterDevices(direction: .output)
+    }
+
+    public var currentInputEndpoint: Endpoint? {
+        snapshot.inventory?.endpoint(snapshot.inventory?.routes.input, for: .input)
+    }
+
+    public var currentOutputEndpoint: Endpoint? {
+        snapshot.inventory?.endpoint(snapshot.inventory?.routes.output, for: .output)
+    }
+
+    public var mixerRows: [MixerProcessRow] {
+        let profile = snapshot.profile
+        let pinned = settings.pinnedApps ?? []
+        let ignored = preferences.ignoredBundleIDs
+        let processes = snapshot.processes ?? []
+
+        var rows: [MixerProcessRow] = []
+        var groupedByBundle: [String: [AudioProcess]] = [:]
+        var unidentified: [AudioProcess] = []
+
+        for process in processes {
+            if let bundleID = process.bundleID, !bundleID.isEmpty {
+                groupedByBundle[bundleID, default: []].append(process)
+            } else {
+                unidentified.append(process)
+            }
+        }
+
+        let knownBundleKeys = Set(groupedByBundle.keys).union(pinned).union(snapshot.mixer.keys)
+        for bundleID in knownBundleKeys.sorted() {
+            let group = groupedByBundle[bundleID] ?? []
+            let isPlaying = group.contains(where: \.isPlaying)
+            let isPinned = pinned.contains(bundleID)
+            let isArmed = snapshot.mixer[bundleID] != nil
+            guard isPlaying || isPinned || isArmed else { continue }
+            rows.append(MixerProcessRow(
+                id: "bundle:\(bundleID)",
+                bundleID: bundleID,
+                displayName: AudioAppCatalog.displayName(for: bundleID),
+                category: AudioAppCatalog.categorize(
+                    bundleID: bundleID,
+                    extraMeetingIDs: preferences.extraMeetingBundleIDs
+                ),
+                pids: group.map(\.pid),
+                isPlaying: isPlaying,
+                isPinned: isPinned,
+                isIgnored: ignored.contains(bundleID),
+                isArmed: isArmed,
+                health: snapshot.mixer[bundleID],
+                mix: profile.appMixes[bundleID] ?? AppMix(),
+                meetingLevel: profile.meetingLevels[bundleID],
+                canArm: mixerAvailable && !ignored.contains(bundleID)
+            ))
+        }
+
+        for process in unidentified where process.isPlaying {
+            rows.append(MixerProcessRow(
+                id: "proc:\(process.id):\(process.pid)",
+                bundleID: nil,
+                displayName: "Unidentified process (PID \(process.pid))",
+                category: .other,
+                pids: [process.pid],
+                isPlaying: process.isPlaying,
+                isPinned: false,
+                isIgnored: false,
+                isArmed: false,
+                health: nil,
+                mix: AppMix(),
+                meetingLevel: nil,
+                canArm: false
+            ))
+        }
+
+        return rows.sorted { lhs, rhs in
+            if lhs.isPlaying != rhs.isPlaying { return lhs.isPlaying && !rhs.isPlaying }
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
+            return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
+        }
+    }
+
+    // MARK: - Lifecycle
+
+    public func start() {
+        guard updatesTask == nil else { return }
+        let stream = runtime.updates()
+        updatesTask = Task { [weak self] in
+            for await next in stream {
+                guard let self else { break }
+                self.applySnapshot(next)
+            }
+        }
+        runtime.start()
+        refreshNow()
+    }
+
+    public func stopObserving() {
+        updatesTask?.cancel()
+        updatesTask = nil
+    }
+
+    public func shutdown() throws {
+        stopObserving()
+        do {
+            try runtime.shutdown()
+        } catch {
+            lastError = DiagnosticsCopy.message(for: error)
+            throw error
+        }
+    }
+
+    @discardableResult
+    public func refreshNow() -> BackendSnapshot {
+        let next = runtime.refresh()
+        applySnapshot(next)
+        return next
+    }
+
+    private func applySnapshot(_ next: BackendSnapshot) {
+        snapshot = next
+        preflight = backend.preflight()
+        incidents = backend.store.incidents(at: clock()).reversed()
+        if let selected = selectedControlOutputUID,
+           next.inventory?.endpoint(selected, for: .output) == nil {
+            selectedControlOutputUID = next.inventory?.routes.output
+        } else if selectedControlOutputUID == nil {
+            selectedControlOutputUID = next.inventory?.routes.output
+        }
+        if activePreview != nil, let expiresAt = previewExpiresAt, clock() >= expiresAt {
+            activePreview = nil
+            previewExpiresAt = nil
+        }
+        reloadOutputControls()
+    }
+
+    // MARK: - Device Selection & Hardware Controls
+
+    public func selectDefault(_ uid: String, for direction: Direction) {
+        runAction {
+            let name = snapshot.inventory?.endpoint(uid, for: direction)?.name ?? "Selected device"
+            try backend.selectDefault(uid, for: direction)
+            if direction == .output {
+                selectedControlOutputUID = uid
+            }
+            canUndoProfile = false
+            activePreview = nil
+            refreshNow()
+            showHUD(
+                symbol: direction == .input ? "mic.fill" : "speaker.wave.2.fill",
+                title: direction == .input ? "Input switched" : "Output switched",
+                valueText: name
+            )
+            showToast(
+                title: direction == .input ? "Input set to \(name)" : "Output set to \(name)",
+                detail: "Route automation is on hold until you resume guard."
+            )
+        }
+    }
+
+    public func reloadOutputControls() {
+        guard let uid = selectedControlOutputUID ?? snapshot.inventory?.routes.output else {
+            outputControls = nil
+            outputControlsError = "No active output endpoint."
+            return
+        }
+        do {
+            outputControls = try backend.outputControls(on: uid)
+            outputControlsError = nil
+        } catch {
+            outputControls = nil
+            outputControlsError = DiagnosticsCopy.message(for: error)
+        }
+    }
+
+    public func selectControlOutput(_ uid: String) {
+        selectedControlOutputUID = uid
+        reloadOutputControls()
+    }
+
+    public func setOutputVolume(_ value: Double, on uid: String) {
+        runAction {
+            let clamped = min(1, max(0, value))
+            let verified = try backend.setOutputVolume(clamped, on: uid)
+            outputControls = verified
+            outputControlsError = nil
+            let pct = Int(((verified.volume ?? clamped) * 100).rounded())
+            showHUD(symbol: "speaker.wave.3.fill", title: "Output volume", valueText: "\(pct)%")
+        }
+    }
+
+    public func setOutputBalance(_ value: Double, on uid: String) {
+        runAction {
+            let clamped = min(1, max(0, value))
+            let verified = try backend.setOutputBalance(clamped, on: uid)
+            outputControls = verified
+            outputControlsError = nil
+        }
+    }
+
+    public func setOutputMute(_ muted: Bool, on uid: String) {
+        runAction {
+            let verified = try backend.setOutputMute(muted, on: uid)
+            outputControls = verified
+            outputControlsError = nil
+            showHUD(
+                symbol: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                title: muted ? "Output muted" : "Output unmuted"
+            )
+        }
+    }
+
+    public func toggleFavoriteOutput(_ uid: String) {
+        mutateSettings { next in
+            if next.favoriteOutputs.contains(uid) {
+                next.favoriteOutputs.remove(uid)
+            } else {
+                next.favoriteOutputs.insert(uid)
+            }
+        }
+    }
+
+    // MARK: - Guard, Pause, Bypass
+
+    public func setInputGuardEnabled(_ enabled: Bool, preferredInputUID: String? = nil) {
+        runAction {
+            var next = settings
+            guard let index = next.profiles.firstIndex(where: { $0.id == next.activeProfileID }) else {
+                throw BackendError.invalidSettings
+            }
+            if enabled {
+                let candidate = preferredInputUID
+                    ?? next.profiles[index].inputUID
+                    ?? snapshot.inventory?.routes.input
+                    ?? inputDevices.first?.id
+                guard let candidate, !candidate.isEmpty else {
+                    throw BackendError.deviceUnavailable
+                }
+                next.profiles[index].inputUID = candidate
+                next.profiles[index].guardInput = true
+            } else {
+                next.profiles[index].guardInput = false
+            }
+            try backend.updateSettings(next)
+            if enabled && backend.mode != .bypassed {
+                backend.resumeGuard()
+            }
+            refreshNow()
+            showToast(title: enabled ? "Preferred mic guard enabled" : "Preferred mic guard turned off")
+        }
+    }
+
+    public func setPreferredEndpoint(_ uid: String?, for direction: Direction) {
+        mutateActiveProfile { profile in
+            if direction == .input {
+                profile.inputUID = uid
+                if uid == nil { profile.guardInput = false }
+            } else {
+                profile.outputUID = uid
+            }
+        }
+    }
+
+    public func togglePrivateAudioFallback(_ uid: String) {
+        mutateActiveProfile { profile in
+            if let existing = profile.outputFallbacks.firstIndex(where: { $0.uid == uid }) {
+                let wasApproved = profile.outputFallbacks[existing].approvedForPrivateAudio
+                profile.outputFallbacks[existing] = Fallback(uid: uid, approvedForPrivateAudio: !wasApproved)
+            } else {
+                profile.outputFallbacks.append(Fallback(uid: uid, approvedForPrivateAudio: true))
+            }
+        }
+    }
+
+    public func removeOutputFallback(_ uid: String) {
+        mutateActiveProfile { profile in
+            profile.outputFallbacks.removeAll { $0.uid == uid }
+        }
+    }
+
+    public func moveOutputFallback(uid: String, direction offset: Int) {
+        mutateActiveProfile { profile in
+            guard let index = profile.outputFallbacks.firstIndex(where: { $0.uid == uid }) else { return }
+            let target = index + offset
+            guard profile.outputFallbacks.indices.contains(target) else { return }
+            profile.outputFallbacks.swapAt(index, target)
+        }
+    }
+
+    public func addInputFallback(_ uid: String) {
+        mutateActiveProfile { profile in
+            guard !profile.inputFallbacks.contains(where: { $0.uid == uid }) else { return }
+            profile.inputFallbacks.append(Fallback(uid: uid, approvedForPrivateAudio: false))
+        }
+    }
+
+    public func removeInputFallback(_ uid: String) {
+        mutateActiveProfile { profile in
+            profile.inputFallbacks.removeAll { $0.uid == uid }
+        }
+    }
+
+    public func pause(preset: PauseDurationPreset) {
+        pause(minutes: Int(preset.interval / 60))
+    }
+
+    public func pause(minutes: Int) {
+        let until = clock().addingTimeInterval(TimeInterval(max(1, minutes)) * 60)
+        backend.pause(until: until)
+        refreshNow()
+        showToast(title: "Guard paused for \(max(1, minutes)) min")
+    }
+
+    public func resumeGuard() {
+        backend.resumeGuard()
+        refreshNow()
+        showToast(title: "Guard resumed")
+    }
+
+    public func emergencyBypass() {
+        runAction {
+            try backend.emergencyBypass()
+            activePreview = nil
+            canUndoProfile = false
+            isRunningMicTest = false
+            isRunningToneTest = false
+            refreshNow()
+            showHUD(symbol: "bolt.slash.fill", title: "Emergency bypass")
+            showToast(
+                title: "Emergency bypass active",
+                detail: "All taps released. Unmanaged audio may play on the system output."
+            )
+        }
+    }
+
+    public func exitBypass() {
+        runAction {
+            try backend.exitBypass()
+            refreshNow()
+            showToast(title: "Exited bypass", detail: "Routes are on hold until you resume guard.")
+        }
+    }
+
+    // MARK: - Preflight & Explicit Hardware Tests
+
+    public func runMicTest(on uid: String) async {
+        guard !isRunningMicTest, !isRunningToneTest else {
+            lastError = DiagnosticsCopy.message(for: BackendError.testInProgress)
+            return
+        }
+        isRunningMicTest = true
+        lastError = nil
+        defer { isRunningMicTest = false }
+        do {
+            let peak = try await backend.runMicrophoneTest(on: uid)
+            micTestPeak = min(1, max(0, peak))
+            micTestCheckedAt = clock()
+            refreshNow()
+        } catch {
+            lastError = DiagnosticsCopy.message(for: error)
+            refreshNow()
+        }
+    }
+
+    public func playTestTone(on uid: String) async {
+        guard !isRunningMicTest, !isRunningToneTest else {
+            lastError = DiagnosticsCopy.message(for: BackendError.testInProgress)
+            return
+        }
+        isRunningToneTest = true
+        lastError = nil
+        defer { isRunningToneTest = false }
+        do {
+            try await backend.playTestTone(on: uid)
+            toneTestCheckedAt = clock()
+            refreshNow()
+        } catch {
+            lastError = DiagnosticsCopy.message(for: error)
+            refreshNow()
+        }
+    }
+
+    // MARK: - Profiles (Preview, Apply, Undo, Manage)
+
+    public func previewProfile(_ id: String) {
+        runAction {
+            let preview = try backend.previewProfile(id, at: clock())
+            activePreview = preview
+            previewExpiresAt = clock().addingTimeInterval(60)
+        }
+    }
+
+    public func confirmProfilePreview() {
+        guard let preview = activePreview else { return }
+        runAction {
+            try backend.applyProfile(preview.id, at: clock())
+            activePreview = nil
+            previewExpiresAt = nil
+            canUndoProfile = true
+            refreshNow()
+            showHUD(symbol: "person.2.crop.square.stack.fill", title: "Profile active", valueText: preview.profile.name)
+            showToast(
+                title: "Switched to \(preview.profile.name)",
+                detail: "You can undo if routes have not changed externally.",
+                allowsProfileUndo: true
+            )
+        }
+    }
+
+    public func cancelProfilePreview() {
+        activePreview = nil
+        previewExpiresAt = nil
+    }
+
+    public func undoLastProfile() {
+        runAction {
+            try backend.undoProfile(at: clock())
+            canUndoProfile = false
+            refreshNow()
+            showToast(title: "Profile change undone")
+        }
+    }
+
+    public func createProfile(name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateSettings { next in
+            var created = Profile(name: trimmed)
+            created.inputUID = snapshot.inventory?.routes.input
+            created.outputUID = snapshot.inventory?.routes.output
+            next.profiles.append(created)
+        }
+        showToast(title: "Created profile \(trimmed)")
+    }
+
+    public func deleteProfile(id: String) {
+        guard id != settings.activeProfileID else {
+            lastError = "Switch to another profile before deleting the active profile."
+            return
+        }
+        mutateSettings { next in
+            next.profiles.removeAll { $0.id == id }
+        }
+    }
+
+    public func renameProfile(id: String, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateSettings { next in
+            guard let index = next.profiles.firstIndex(where: { $0.id == id }) else { return }
+            next.profiles[index].name = trimmed
+        }
+    }
+
+    // MARK: - Per-App Mixer, Meeting Mix & Equalizer
+
+    public func enableMixing(for bundleID: String) {
+        runAction {
+            try backend.enableMixing(for: bundleID)
+            refreshNow()
+        }
+    }
+
+    public func disableMixing(for bundleID: String) {
+        runAction {
+            try backend.disableMixing(for: bundleID)
+            refreshNow()
+        }
+    }
+
+    public func setAppGain(_ gain: Double, for bundleID: String) {
+        let clamped = min(1, max(0, gain))
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.gain = clamped
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
+    public func setAppMuted(_ muted: Bool, for bundleID: String) {
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.muted = muted
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
+    public func setAppOutput(_ outputUID: String?, for bundleID: String) {
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.outputUID = (outputUID?.isEmpty == false) ? outputUID : nil
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
+    public func setMeetingLevel(_ level: Double?, for bundleID: String) {
+        mutateActiveProfile { profile in
+            if let level {
+                profile.meetingLevels[bundleID] = min(1, max(0, level))
+            } else {
+                profile.meetingLevels.removeValue(forKey: bundleID)
+            }
+        }
+    }
+
+    public func setManagedGainCeiling(_ ceiling: Double) {
+        mutateActiveProfile { profile in
+            profile.managedGainCeiling = min(1, max(0, ceiling))
+        }
+    }
+
+    public func setMeetingMode(_ enabled: Bool) {
+        backend.setMeetingMode(enabled)
+        refreshNow()
+        showHUD(
+            symbol: enabled ? "person.2.wave.2.fill" : "person.2.wave.2",
+            title: enabled ? "Meeting Mix on" : "Meeting Mix off"
+        )
+    }
+
+    public func togglePinnedApp(_ bundleID: String) {
+        mutateSettings { next in
+            var pinned = next.pinnedApps ?? []
+            if pinned.contains(bundleID) {
+                pinned.remove(bundleID)
+            } else {
+                pinned.insert(bundleID)
+            }
+            next.pinnedApps = pinned
+        }
+    }
+
+    public func toggleIgnoredApp(_ bundleID: String) {
+        runAction {
+            if snapshot.mixer[bundleID] != nil {
+                try backend.disableMixing(for: bundleID)
+            }
+            try preferencesStore.update { prefs in
+                if prefs.ignoredBundleIDs.contains(bundleID) {
+                    prefs.ignoredBundleIDs.remove(bundleID)
+                } else {
+                    prefs.ignoredBundleIDs.insert(bundleID)
+                }
+            }
+            refreshNow()
+        }
+    }
+
+    public func equalizer(for outputUID: String) -> Equalizer {
+        snapshot.profile.equalizers[outputUID] ?? Equalizer()
+    }
+
+    public func setEqualizer(_ equalizer: Equalizer, for outputUID: String) {
+        guard equalizer.isValid else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { profile in
+            profile.equalizers[outputUID] = equalizer
+        }
+    }
+
+    public func applyEQPreset(_ preset: EQPreset, for outputUID: String) {
+        setEqualizer(preset.equalizer, for: outputUID)
+    }
+
+    // MARK: - Onboarding
+
+    public func completeOnboarding(
+        preferredInputUID: String?,
+        preferredOutputUID: String?,
+        guardInput: Bool,
+        approvedOutputUIDs: Set<String>,
+        activateGuardNow: Bool
+    ) {
+        runAction {
+            var next = settings
+            guard let index = next.profiles.firstIndex(where: { $0.id == next.activeProfileID }) else {
+                throw BackendError.invalidSettings
+            }
+            if let preferredInputUID, !preferredInputUID.isEmpty {
+                next.profiles[index].inputUID = preferredInputUID
+                next.profiles[index].guardInput = guardInput
+            } else {
+                next.profiles[index].guardInput = false
+            }
+            if let preferredOutputUID, !preferredOutputUID.isEmpty {
+                next.profiles[index].outputUID = preferredOutputUID
+            }
+            next.profiles[index].outputFallbacks = approvedOutputUIDs.sorted().map {
+                Fallback(uid: $0, approvedForPrivateAudio: true)
+            }
+            next.onboardingCompletedAt = clock()
+            try backend.updateSettings(next)
+            try preferencesStore.update { $0.onboardingDismissed = false }
+            if activateGuardNow && backend.mode != .bypassed {
+                backend.resumeGuard()
+            }
+            isOnboardingPresented = false
+            refreshNow()
+            showToast(title: "AuralDock setup complete")
+        }
+    }
+
+    public func skipOnboarding() {
+        runAction {
+            try preferencesStore.update { $0.onboardingDismissed = true }
+            isOnboardingPresented = false
+        }
+    }
+
+    public func reopenOnboarding() {
+        isOnboardingPresented = true
+    }
+
+    // MARK: - Diagnostics & Preferences
+
+    public func applyDiagnosticFix(_ fix: DiagnosticFixKind) {
+        switch fix {
+        case let .switchInput(uid, _):
+            selectDefault(uid, for: .input)
+        case .resumeGuard:
+            resumeGuard()
+        case .exitBypass:
+            exitBypass()
+        case .retryBypassCleanup:
+            emergencyBypass()
+        case .openPrivacySettings:
+            onSystemPrivacyRequested?()
+        case .openDevicesTab:
+            selectedPanelTab = .devices
+            isPanelPresented = true
+        }
+    }
+
+    public func exportIncidentsJSON() throws -> Data {
+        try backend.store.exportIncidents(at: clock())
+    }
+
+    public func clearIncidents() {
+        runAction {
+            try backend.store.clearIncidents()
+            refreshNow()
+            showToast(title: "Incident history cleared")
+        }
+    }
+
+    public func setIncidentRetentionDays(_ days: Int) {
+        let clamped = min(90, max(0, days))
+        mutateSettings { $0.incidentRetentionDays = clamped }
+    }
+
+    public func updatePreferences(_ transform: (inout FrontendPreferences) -> Void) {
+        runAction {
+            try preferencesStore.update(transform)
+        }
+    }
+
+    public func activateLicenseKey(_ rawKey: String) -> Bool {
+        let cleaned = rawKey.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard FrontendPreferences.isPlausibleLicenseKey(cleaned) else {
+            lastError = "Enter a valid license key formatted like AURAL-XXXX-XXXX-XXXX."
+            return false
+        }
+        updatePreferences { prefs in
+            prefs.licenseKey = cleaned
+            prefs.licenseActivatedAt = clock()
+        }
+        showToast(title: "License activated on this Mac")
+        return true
+    }
+
+    public func deactivateLicense() {
+        updatePreferences { prefs in
+            prefs.licenseKey = nil
+            prefs.licenseActivatedAt = nil
+        }
+        showToast(title: "License deactivated on this Mac")
+    }
+
+    public func clearError() {
+        lastError = nil
+    }
+
+    public func dismissToast() {
+        toast = nil
+    }
+
+    public func dismissHUD() {
+        transientHUD = nil
+    }
+
+    // MARK: - Deep Links
+
+    public func handleDeepLink(_ url: URL) {
+        guard let command = DeepLinkCommand.parse(url) else {
+            lastError = "Unsupported AuralDock link."
+            return
+        }
+        switch command {
+        case let .openPanel(tab):
+            if let tab { selectedPanelTab = tab }
+            isPanelPresented = true
+        case let .openSettings(section):
+            if let section { selectedSettingsSection = section }
+            isSettingsPresented = true
+        case .runPreflight:
+            selectedPanelTab = .overview
+            isPanelPresented = true
+            refreshNow()
+        case .emergencyBypass:
+            emergencyBypass()
+        case .exitBypass:
+            exitBypass()
+        case .resumeGuard:
+            resumeGuard()
+        case let .pause(minutes):
+            pause(minutes: minutes)
+        case let .previewProfile(id):
+            selectedPanelTab = .profiles
+            isPanelPresented = true
+            previewProfile(id)
+        case let .setMeetingMode(desired):
+            setMeetingMode(desired ?? !snapshot.meetingMode)
+        case let .setAppGain(bundleID, gain):
+            setAppGain(gain, for: bundleID)
+        case let .setAppMute(bundleID, muted):
+            let currentMuted = snapshot.profile.appMixes[bundleID]?.muted ?? false
+            setAppMuted(muted ?? !currentMuted, for: bundleID)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func filterDevices(direction: Direction) -> [Endpoint] {
+        let query = deviceSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let devices = snapshot.inventory?.devices.filter { $0.supports(direction) } ?? []
+        guard !query.isEmpty else { return devices }
+        return devices.filter {
+            $0.name.lowercased().contains(query) || $0.transport.displayName.lowercased().contains(query)
+        }
+    }
+
+    private func mutateSettings(_ transform: (inout Settings) -> Void) {
+        runAction {
+            var next = settings
+            transform(&next)
+            try backend.updateSettings(next)
+            canUndoProfile = false
+            activePreview = nil
+            refreshNow()
+        }
+    }
+
+    private func mutateActiveProfile(_ transform: (inout Profile) -> Void) {
+        mutateSettings { next in
+            guard let index = next.profiles.firstIndex(where: { $0.id == next.activeProfileID }) else { return }
+            transform(&next.profiles[index])
+        }
+    }
+
+    private func runAction(_ work: () throws -> Void) {
+        lastError = nil
+        do {
+            try work()
+        } catch {
+            lastError = DiagnosticsCopy.message(for: error)
+        }
+    }
+
+    private func showToast(title: String, detail: String? = nil, allowsProfileUndo: Bool = false) {
+        toast = ToastFeedback(title: title, detail: detail, allowsProfileUndo: allowsProfileUndo)
+    }
+
+    private func showHUD(symbol: String, title: String, valueText: String? = nil) {
+        guard preferences.transientHUDEnabled else { return }
+        transientHUD = TransientHUDMessage(symbolName: symbol, title: title, valueText: valueText)
+    }
+}
