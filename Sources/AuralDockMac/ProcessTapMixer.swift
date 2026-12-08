@@ -198,7 +198,8 @@ private final class TapSession {
                   lastProgress.duration(to: .now) > .seconds(2) {
             throw BackendError.verificationFailed
         }
-        if configured?.gain != request.gain || configured?.equalizer != request.equalizer {
+        if configured?.gain != request.gain || configured?.equalizer != request.equalizer ||
+            configured?.voiceClarity != request.voiceClarity {
             try io.setParameters(request)
         }
         configured = request

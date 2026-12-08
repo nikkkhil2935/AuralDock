@@ -441,6 +441,9 @@ final class AudioIO {
             ad_dsp_set_filters(dsp, $0.baseAddress, $0.count,
                                request.equalizer.preamp ?? headroom, request.equalizer.bypassed)
         }) else { throw BackendError.invalidSettings }
+        guard request.voiceClarity.isValid,
+              ad_dsp_set_voice_clarity(dsp, request.voiceClarity.mode.rawValue,
+                                       Float(request.voiceClarity.strength)) else { throw BackendError.invalidSettings }
         ad_dsp_set_boosted_gain(dsp, Float(request.gain))
     }
 

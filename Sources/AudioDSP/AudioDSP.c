@@ -22,6 +22,13 @@ struct ADDSP {
     float limiterGain;
     float limiterRelease;
     _Atomic(float) targetGain;
+    // Packed mode and strength are published atomically by the control thread.
+    _Atomic(uint32_t) voiceTarget;
+    float voiceLow[2], voiceHigh[2];
+    float voiceLowAlpha, voiceHighAlpha;
+    float voiceAttack, voiceRelease, voiceSmoothing;
+    float voiceEnvelope, voiceGate;
+    float voiceBassCut, voicePresence, voiceTrebleCut, voiceSideCut, voiceReduction;
     _Atomic(uint32_t) version;
     _Atomic(float) parameters[parameterCount];
     uint32_t seenVersion;
@@ -38,13 +45,20 @@ ADDSP *ad_dsp_create(double sampleRate) {
     dsp->limiterGain = 1;
     dsp->limiterRelease = (float)(1 - exp(-1 / (sampleRate * 0.05)));
     atomic_init(&dsp->targetGain, 0);
+    atomic_init(&dsp->voiceTarget, 0);
+    dsp->voiceLowAlpha = (float)(1 - exp(-2 * pi * 180 / sampleRate));
+    dsp->voiceHighAlpha = (float)(1 - exp(-2 * pi * 4400 / sampleRate));
+    dsp->voiceAttack = (float)(1 - exp(-1 / (sampleRate * 0.004)));
+    dsp->voiceRelease = (float)(1 - exp(-1 / (sampleRate * 0.14)));
+    dsp->voiceSmoothing = (float)(1 - exp(-1 / (sampleRate * 0.025)));
+    dsp->voiceGate = 1;
     atomic_init(&dsp->version, 0);
     for (size_t i = 0; i < parameterCount; ++i) {
         float value = (i % coefficients == 0) ? 1 : 0;
         atomic_init(&dsp->parameters[i], value);
         dsp->current.values[i] = value;
     }
-    if (!atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version)) {
+    if (!atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version) || !atomic_is_lock_free(&dsp->voiceTarget)) {
         free(dsp);
         return NULL;
     }
@@ -169,8 +183,65 @@ static float filter(FilterBank *bank, float sample, size_t channel) {
     return sample;
 }
 
+bool ad_dsp_set_voice_clarity(ADDSP *dsp, uint32_t mode, float strength) {
+    if (!dsp || mode > 3 || !isfinite(strength) || strength < 0 || strength > 1) return false;
+    uint32_t quantized = (uint32_t)lroundf(strength * 1000);
+    atomic_store_explicit(&dsp->voiceTarget, mode ? (mode << 16) | quantized : 0, memory_order_relaxed);
+    return true;
+}
+
+// A linked stereo speech-band shaper and soft downward expander.
+// It never separates speakers or identifies voices, and it never boosts quiet noise.
+static void voice_frame(ADDSP *dsp, float x[2], uint32_t mode, float strength) {
+    const float bass[] = {0, 0.55f, 0.35f, 0.75f};
+    const float presence[] = {0, 0.28f, 0.32f, 0.18f};
+    const float treble[] = {0, 0.20f, 0.10f, 0.48f};
+    const float side[] = {0, 0, 0.45f, 0};
+    const float reduction[] = {0, 0.25f, 0.15f, 0.60f};
+    float alpha = dsp->voiceSmoothing;
+    dsp->voiceBassCut += (bass[mode] * strength - dsp->voiceBassCut) * alpha;
+    dsp->voicePresence += (presence[mode] * strength - dsp->voicePresence) * alpha;
+    dsp->voiceTrebleCut += (treble[mode] * strength - dsp->voiceTrebleCut) * alpha;
+    dsp->voiceSideCut += (side[mode] * strength - dsp->voiceSideCut) * alpha;
+    dsp->voiceReduction += (reduction[mode] * strength - dsp->voiceReduction) * alpha;
+
+    // Keep the disabled path sample-identical after its short smoothing tail.
+    if (!strength && dsp->voiceBassCut + dsp->voicePresence + dsp->voiceTrebleCut +
+        dsp->voiceSideCut + dsp->voiceReduction < 0.00001f) {
+        dsp->voiceBassCut = dsp->voicePresence = dsp->voiceTrebleCut = 0;
+        dsp->voiceSideCut = dsp->voiceReduction = dsp->voiceEnvelope = 0;
+        dsp->voiceGate = 1;
+        for (size_t ch = 0; ch < 2; ++ch) dsp->voiceLow[ch] = dsp->voiceHigh[ch] = 0;
+        return;
+    }
+
+    float speech[2];
+    for (size_t ch = 0; ch < 2; ++ch) {
+        dsp->voiceLow[ch] += (x[ch] - dsp->voiceLow[ch]) * dsp->voiceLowAlpha;
+        dsp->voiceHigh[ch] += (x[ch] - dsp->voiceHigh[ch]) * dsp->voiceHighAlpha;
+        speech[ch] = dsp->voiceHigh[ch] - dsp->voiceLow[ch];
+        x[ch] += speech[ch] * dsp->voicePresence - dsp->voiceLow[ch] * dsp->voiceBassCut
+                 - (x[ch] - dsp->voiceHigh[ch]) * dsp->voiceTrebleCut;
+    }
+    float detector = fmaxf(fabsf(speech[0]), fabsf(speech[1]));
+    dsp->voiceEnvelope += (detector - dsp->voiceEnvelope) *
+        (detector > dsp->voiceEnvelope ? dsp->voiceAttack : dsp->voiceRelease);
+    // Soft knee from about -50 dBFS to -30 dBFS; no hard noise gate.
+    float open = fminf(1, fmaxf(0, (dsp->voiceEnvelope - 0.0032f) / 0.0284f));
+    float gate = 1 - dsp->voiceReduction * (1 - open);
+    dsp->voiceGate += (gate - dsp->voiceGate) *
+        (gate > dsp->voiceGate ? dsp->voiceAttack : dsp->voiceRelease);
+    // Dialogue mode attenuates stereo side content only in the speech band.
+    float bandSide = 0.5f * (speech[0] - speech[1]) * dsp->voiceSideCut;
+    x[0] = (x[0] - bandSide) * dsp->voiceGate;
+    x[1] = (x[1] + bandSide) * dsp->voiceGate;
+}
+
 void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames) {
     read_parameters(dsp);
+    uint32_t voice = atomic_load_explicit(&dsp->voiceTarget, memory_order_relaxed);
+    uint32_t voiceMode = voice >> 16;
+    float voiceStrength = (float)(voice & 0xffff) / 1000;
     float target = atomic_load_explicit(&dsp->targetGain, memory_order_relaxed);
     if (dsp->gainDestination != target) {
         dsp->gainDestination = target;
@@ -178,12 +249,19 @@ void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames)
     }
     for (size_t frame = 0; frame < frames; ++frame) {
         float stereo[2];
+        for (size_t channel = 0; channel < 2; ++channel) {
+            float value = input[frame * 2 + channel];
+            stereo[channel] = isfinite(value) ? fmaxf(-1, fminf(1, value)) : 0;
+        }
+        if (voiceStrength > 0 || dsp->voiceBassCut != 0 || dsp->voicePresence != 0 ||
+            dsp->voiceTrebleCut != 0 || dsp->voiceSideCut != 0 || dsp->voiceReduction != 0) {
+            voice_frame(dsp, stereo, voiceMode, voiceStrength);
+        }
         if (dsp->gainFrames > 0) {
             dsp->gain += (dsp->gainDestination - dsp->gain) / (float)dsp->gainFrames--;
         }
         for (size_t channel = 0; channel < 2; ++channel) {
-            size_t index = frame * 2 + channel;
-            float sample = isfinite(input[index]) ? fmaxf(-1, fminf(1, input[index])) : 0;
+            float sample = stereo[channel];
             float processed = filter(&dsp->current, sample, channel);
             if (dsp->blendFrames > 0) {
                 float transition = 1 - (float)dsp->blendFrames / (float)dsp->rampFrames;

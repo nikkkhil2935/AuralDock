@@ -73,6 +73,7 @@ public struct MixerRequest: Equatable, Sendable {
     public let additionalOutputUIDs: [String]
     public let gain: Double
     public let equalizer: Equalizer
+    public var voiceClarity: VoiceClarity = .off
 }
 
 public enum MixerHealth: String, Sendable {

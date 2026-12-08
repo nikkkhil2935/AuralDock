@@ -84,6 +84,32 @@ public struct Fallback: Codable, Equatable, Sendable {
     }
 }
 
+public enum VoiceClarityMode: UInt32, Codable, CaseIterable, Sendable {
+    case off = 0, speech = 1, dialogue = 2, noisyAudio = 3
+
+    public var title: String {
+        switch self {
+        case .off: "Off"
+        case .speech: "Speech"
+        case .dialogue: "Movie Dialogue"
+        case .noisyAudio: "Noisy Audio"
+        }
+    }
+}
+
+public struct VoiceClarity: Codable, Equatable, Sendable {
+    public var mode: VoiceClarityMode
+    public var strength: Double
+
+    public init(mode: VoiceClarityMode = .off, strength: Double = 0.65) {
+        self.mode = mode
+        self.strength = strength
+    }
+
+    public var isValid: Bool { strength.isFinite && (0...1).contains(strength) }
+    public static let off = VoiceClarity()
+}
+
 public struct AppMix: Codable, Equatable, Sendable {
     public var gain: Double = 1
     public var muted = false
@@ -92,10 +118,11 @@ public struct AppMix: Codable, Equatable, Sendable {
     public var boost: GainBoost?
     public var equalizer: Equalizer?
     public var loudnessCompensation: Bool?
+    public var voiceClarity: VoiceClarity?
 
     public init(gain: Double = 1, muted: Bool = false, outputUID: String? = nil,
                 additionalOutputUIDs: [String]? = nil, boost: GainBoost? = nil, equalizer: Equalizer? = nil,
-                loudnessCompensation: Bool? = nil) {
+                loudnessCompensation: Bool? = nil, voiceClarity: VoiceClarity? = nil) {
         self.gain = gain
         self.muted = muted
         self.outputUID = outputUID
@@ -103,6 +130,7 @@ public struct AppMix: Codable, Equatable, Sendable {
         self.boost = boost
         self.equalizer = equalizer
         self.loudnessCompensation = loudnessCompensation
+        self.voiceClarity = voiceClarity
     }
 
     public func effectiveGain(ceiling: Double, meetingLevel: Double?) -> Double {
@@ -234,7 +262,7 @@ public struct Profile: Identifiable, Codable, Equatable, Sendable {
         (inputFallbacks + outputFallbacks).allSatisfy { !$0.uid.isEmpty } &&
         (0...1).contains(managedGainCeiling) &&
         appMixes.allSatisfy { !$0.key.isEmpty && (0...1).contains($0.value.gain) &&
-            $0.value.outputUID?.isEmpty != true && ($0.value.equalizer?.isValid ?? true) &&
+            $0.value.outputUID?.isEmpty != true && ($0.value.equalizer?.isValid ?? true) && ($0.value.voiceClarity?.isValid ?? true) &&
             ($0.value.additionalOutputUIDs?.count ?? 0) <= 3 &&
             Set($0.value.additionalOutputUIDs ?? []).count == ($0.value.additionalOutputUIDs?.count ?? 0) &&
             ($0.value.additionalOutputUIDs?.allSatisfy { !$0.isEmpty } ?? true) } &&
