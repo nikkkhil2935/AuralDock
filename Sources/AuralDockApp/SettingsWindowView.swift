@@ -425,7 +425,7 @@ struct SettingsWindowView: View {
                 }
             } else {
                 AuralSurfaceCard {
-                    Text("Connect an output device to configure its 10-band equalizer.")
+                    Text("Connect an output device to configure its graphic or 31-band parametric equalizer.")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }

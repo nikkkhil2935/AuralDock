@@ -1027,8 +1027,18 @@ public final class AuralDockViewModel {
         runAction {
             guard let text = String(data: data, encoding: .utf8) else { throw BackendError.invalidSettings }
             let correction = try HeadphoneCorrection.parseParametricEQ(text)
-            setEqualizer(correction, for: outputUID, bundleID: bundleID)
+            applyHeadphoneCorrection(correction, for: outputUID, bundleID: bundleID)
         }
+    }
+
+    public func applyHeadphoneCorrection(_ correction: Equalizer, for outputUID: String, bundleID: String? = nil) {
+        guard correction.isValid, correction.correction != nil else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        var current = equalizer(for: outputUID, bundleID: bundleID)
+        current.applyCorrectionLayer(correction)
+        setEqualizer(current, for: outputUID, bundleID: bundleID)
     }
 
     public func saveEqualizer(_ equalizer: Equalizer, named name: String) {

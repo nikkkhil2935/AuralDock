@@ -457,7 +457,7 @@ struct EqualizerCardView: View {
     var body: some View {
         let eq = viewModel.equalizer(for: outputUID, bundleID: bundleID)
         let gains = eq.graphicGains
-        let activePreset = EQPreset.matchingPreset(for: eq)
+        let activePreset = eq.parametricEnabled == true ? nil : EQPreset.matchingPreset(for: eq)
 
         AuralSurfaceCard {
             VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
@@ -471,12 +471,16 @@ struct EqualizerCardView: View {
                             .lineLimit(1)
                     }
                     Spacer()
-                    Menu(activePreset?.name ?? "Custom") {
+                    Menu(eq.parametricEnabled == true ? "Parametric" : activePreset?.name ?? "Custom") {
                         ForEach(EQPreset.categories, id: \.self) { category in
                             Menu(category) {
                                 ForEach(EQPreset.builtIn.filter { $0.category == category }) { preset in
                                     Button(preset.name) {
-                                        viewModel.setEqualizer(preset.equalizer, for: outputUID, bundleID: bundleID)
+                                        var next = eq
+                                        next.bandGains = preset.equalizer.bandGains
+                                        next.bypassed = preset.equalizer.bypassed
+                                        next.parametricEnabled = false
+                                        viewModel.setEqualizer(next, for: outputUID, bundleID: bundleID)
                                     }
                                 }
                             }
@@ -589,7 +593,7 @@ struct EqualizerCardView: View {
         }
         .sheet(isPresented: $browsingProfiles) {
             AutoEQBrowser { correction in
-                viewModel.setEqualizer(correction, for: outputUID, bundleID: bundleID)
+                viewModel.applyHeadphoneCorrection(correction, for: outputUID, bundleID: bundleID)
             }
         }
     }

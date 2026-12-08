@@ -45,6 +45,13 @@ public extension Equalizer {
         parametricEnabled = true
     }
 
+    /// Import a correction without erasing the user's graphic or parametric layer.
+    mutating func applyCorrectionLayer(_ imported: Equalizer) {
+        correction = imported.correction
+        preamp = imported.preamp
+        bypassed = false
+    }
+
     /// Preview of the linear EQ only, not dynamic effects, limiter or acoustic response.
     /// Same RBJ coefficients and Nyquist cutoff as native DSP.
     func responseDB(at frequency: Double, sampleRate: Double, includePreamp: Bool = true) -> Double? {
