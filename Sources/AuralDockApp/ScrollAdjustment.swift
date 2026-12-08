@@ -37,10 +37,15 @@ private final class WheelRegionView: NSView {
         removeMonitor()
         guard window != nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self else { return event }
-                return self.handle(event)
+            // AppKit delivers local event monitors synchronously on the main thread.
+            // Keep the non-Sendable NSEvent within this callback, and return only
+            // a Sendable decision from the checked main-actor scope.
+            nonisolated(unsafe) let mainThreadEvent = event
+            let consumed = MainActor.assumeIsolated {
+                guard let self else { return false }
+                return self.handle(mainThreadEvent) == nil
             }
+            return consumed ? nil : event
         }
     }
 

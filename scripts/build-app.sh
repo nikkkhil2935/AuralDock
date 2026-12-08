@@ -14,6 +14,12 @@ mkdir -p "$MACOS_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/AuralDock"
 cp "$ROOT_DIR/docs/AuralDock-Info.plist" "$CONTENTS_DIR/Info.plist"
 
+# CI builds get a monotonically increasing bundle build number.
+if [[ -n "${GITHUB_RUN_NUMBER:-}" ]]; then
+    [[ "$GITHUB_RUN_NUMBER" =~ ^[0-9]+$ ]]
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $((GITHUB_RUN_NUMBER + 3))" "$CONTENTS_DIR/Info.plist"
+fi
+
 identity="${AURALDOCK_CODESIGN_IDENTITY:--}"
 timestamp=()
 if [[ "$identity" == "Developer ID Application: "* ]]; then

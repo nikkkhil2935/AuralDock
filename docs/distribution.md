@@ -2,6 +2,8 @@
 
 AuralDock targets Apple silicon Macs on macOS 14.2 or newer. The regular build workflow creates a development DMG and ZIP and verifies the packaged app on Apple silicon runners. Those artifacts use ad-hoc signing.
 
+Successful builds on `main` automatically publish the next `v1.0.0-preview.N` GitHub prerelease only after tests and both compatibility jobs pass. Each preview contains the DMG, ZIP, SHA-256 checksums, and generated release notes; pull requests never publish. Superseded commits and already published commits are skipped. CI bundle build numbers increase with the workflow run number. These previews are not notarized or intended for paid distribution.
+
 For distribution, install a **Developer ID Application** certificate with its private key in the signing Mac’s Keychain and configure a Keychain profile for `notarytool`. Run the distribution recipe on that Mac.
 
 ```sh

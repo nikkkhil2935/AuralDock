@@ -68,3 +68,58 @@ jobs:
           /usr/bin/log show --last 1m --style compact \
             --predicate 'subsystem == "com.auraldock.app" AND category == "lifecycle"' \
             | grep 'AuralDock finished launching'
+
+  release:
+    needs: [build, compatibility]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: auraldock-preview-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: AuralDock-macOS-arm64
+          path: release-assets
+      - name: Publish verified Apple silicon preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          # A slow, older build must never publish over a newer main commit.
+          if [[ "$(gh api "repos/$repo/git/ref/heads/main" --jq '.object.sha')" != "$GITHUB_SHA" ]]; then
+            echo "Skipping superseded main commit."
+            exit 0
+          fi
+          releases="$(gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[] | [.target_commitish, .draft, .tag_name] | @tsv')"
+          if printf '%s\n' "$releases" | awk -F '\t' -v sha="$GITHUB_SHA" '$1 == sha && $2 == "false" && $3 ~ /^v1\.0\.0-preview\.[0-9]+$/ { found=1 } END { exit !found }'; then
+            echo "This commit already has a published preview."
+            exit 0
+          fi
+          tags="$(gh api "repos/$repo/git/matching-refs/tags/v1.0.0-preview." --jq '.[].ref')"
+          previous="$(printf '%s\n' "$tags" | sed -nE 's@^refs/tags/v1\.0\.0-preview\.([0-9]+)$@\1@p' | sort -n | tail -1)"
+          next="$(( ${previous:-0} + 1 ))"
+          tag="v1.0.0-preview.$next"
+          test -s release-assets/AuralDock-macOS-arm64.dmg
+          test -s release-assets/AuralDock-macOS-arm64.zip
+          (
+            cd release-assets
+            sha256sum AuralDock-macOS-arm64.dmg AuralDock-macOS-arm64.zip > SHA256SUMS.txt
+          )
+          if [[ "$(gh api "repos/$repo/git/ref/heads/main" --jq '.object.sha')" != "$GITHUB_SHA" ]]; then
+            echo "Skipping superseded main commit."
+            exit 0
+          fi
+          gh release create "$tag" \
+            release-assets/AuralDock-macOS-arm64.dmg \
+            release-assets/AuralDock-macOS-arm64.zip \
+            release-assets/SHA256SUMS.txt \
+            --repo "$repo" --target "$GITHUB_SHA" \
+            --title "AuralDock 1.0.0 Preview $next" \
+            --prerelease --latest=false --generate-notes \
+            --notes "Development preview for Apple silicon. Ad-hoc signed, not Apple-notarized. Automated compilation, tests and installation/launch checks passed; physical audio hardware validation is still required."
