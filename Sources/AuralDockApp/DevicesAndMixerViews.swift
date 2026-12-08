@@ -463,7 +463,7 @@ struct EqualizerCardView: View {
             VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
                 HStack {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(bundleID == nil ? "10-Band Output EQ" : "10-Band App EQ")
+                        Text(eq.parametricEnabled == true ? (bundleID == nil ? "31-Band Output EQ" : "31-Band App EQ") : (bundleID == nil ? "10-Band Output EQ" : "10-Band App EQ"))
                             .font(.system(size: 12, weight: .semibold))
                         Text(deviceName)
                             .font(.system(size: 10))
@@ -518,6 +518,8 @@ struct EqualizerCardView: View {
                     .controlSize(.small)
                 }
 
+                ParametricEQControls(viewModel: viewModel, outputUID: outputUID, bundleID: bundleID)
+                if eq.parametricEnabled != true {
                 VStack(spacing: 6) {
                     ForEach(gains.indices, id: \.self) { index in
                         let gain = gains[index]
@@ -551,6 +553,7 @@ struct EqualizerCardView: View {
                                 .frame(width: 48, alignment: .trailing)
                         }
                     }
+                }
                 }
                 if let importError { Text(importError).font(.footnote).foregroundStyle(.red) }
                 if let bundleID {

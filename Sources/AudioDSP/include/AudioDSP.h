@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define AD_EQ_MAX_FILTERS 49 /* 31 custom + 16 correction + 2 loudness shelves */
 typedef struct ADDSP ADDSP;
 typedef struct {
     int32_t kind;

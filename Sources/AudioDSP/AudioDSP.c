@@ -3,13 +3,14 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 
-enum { bands = 28, coefficients = 5, parameterCount = bands * coefficients + 1 };
+enum { bands = AD_EQ_MAX_FILTERS, coefficients = 5, parameterCount = bands * coefficients + 1 };
 static const double legacyFrequencies[5] = { 80, 250, 1000, 4000, 12000 };
 static const double pi = 3.14159265358979323846;
 
 typedef struct {
-    float values[parameterCount];
-    float history[bands][2][2];
+    double values[parameterCount];
+    double history[bands][2][2];
+    size_t activeCount;
 } FilterBank;
 
 struct ADDSP {
@@ -33,7 +34,7 @@ struct ADDSP {
     float voiceEnvelope, voiceGate;
     float voiceBassCut, voicePresence, voiceTrebleCut, voiceSideCut, voiceReduction;
     _Atomic(uint32_t) version;
-    _Atomic(float) parameters[parameterCount];
+    _Atomic(double) parameters[parameterCount];
     uint32_t seenVersion;
     FilterBank current;
     FilterBank next;
@@ -67,7 +68,7 @@ ADDSP *ad_dsp_create(double sampleRate) {
         atomic_init(&dsp->parameters[i], value);
         dsp->current.values[i] = value;
     }
-    if (!atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version) || !atomic_is_lock_free(&dsp->voiceTarget) || !atomic_is_lock_free(&dsp->normalizationTarget)) {
+    if (!atomic_is_lock_free(&dsp->parameters[0]) || !atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version) || !atomic_is_lock_free(&dsp->voiceTarget) || !atomic_is_lock_free(&dsp->normalizationTarget)) {
         free(dsp);
         return NULL;
     }
@@ -97,7 +98,7 @@ bool ad_dsp_set_eq(ADDSP *dsp, const double gains[5], bool bypassed) {
 }
 
 // Biquad coefficients for a peaking filter or an RBJ shelving filter.
-static void coefficients_for(ADEQFilter filter, double sampleRate, float out[5]) {
+static void coefficients_for(ADEQFilter filter, double sampleRate, double out[5]) {
     double w = 2 * pi * filter.frequency / sampleRate;
     double c = cos(w);
     double a = pow(10, filter.gain / 40);
@@ -126,27 +127,29 @@ static void coefficients_for(ADEQFilter filter, double sampleRate, float out[5])
         a1 = b1;
         a2 = 1 - alpha / a;
     }
-    out[0] = (float)(b0 / a0);
-    out[1] = (float)(b1 / a0);
-    out[2] = (float)(b2 / a0);
-    out[3] = (float)(a1 / a0);
-    out[4] = (float)(a2 / a0);
+    out[0] = (b0 / a0);
+    out[1] = (b1 / a0);
+    out[2] = (b2 / a0);
+    out[3] = (a1 / a0);
+    out[4] = (a2 / a0);
 }
 
 bool ad_dsp_set_filters(ADDSP *dsp, const ADEQFilter *filters, size_t count, double preamp, bool bypassed) {
-    if (count > bands || (count && !filters) || !isfinite(preamp) || preamp < -60 || preamp > 12) return false;
-    float parameters[parameterCount] = {0};
+    if (!dsp || count > bands || (count && !filters) || !isfinite(preamp) || preamp < -60 || preamp > 12) return false;
+    double parameters[parameterCount] = {0};
+    size_t active = 0;
     for (size_t i = 0; i < bands; ++i) {
-        float *out = &parameters[i * coefficients];
-        out[0] = 1;
+        parameters[i * coefficients] = 1;
         if (i >= count) continue;
         ADEQFilter filter = filters[i];
         if (filter.kind < 0 || filter.kind > 2 ||
             !(filter.frequency >= 10 && filter.frequency <= 24000) ||
             !(fabs(filter.gain) <= 24) || !(filter.quality >= 0.1 && filter.quality <= 18)) return false;
         if (!bypassed && filter.gain != 0 && filter.frequency < 0.49 * dsp->sampleRate) {
+            double *out = &parameters[active++ * coefficients];
             coefficients_for(filter, dsp->sampleRate, out);
-            if (fabsf(out[4]) >= 1 || 1.0 + out[3] + out[4] <= 0 || 1.0 - out[3] + out[4] <= 0) {
+            if (!isfinite(out[0]) || !isfinite(out[1]) || !isfinite(out[2]) || !isfinite(out[3]) || !isfinite(out[4]) ||
+                fabs(out[4]) >= 1 || 1.0 + out[3] + out[4] <= 0 || 1.0 - out[3] + out[4] <= 0) {
                 return false;
             }
         }
@@ -171,25 +174,32 @@ static void read_parameters(ADDSP *dsp) {
         next.values[i] = atomic_load_explicit(&dsp->parameters[i], memory_order_seq_cst);
     }
     if (version != atomic_load_explicit(&dsp->version, memory_order_seq_cst)) return;
+    for (size_t i = 0; i < bands; ++i) {
+        const double *c = &next.values[i * coefficients];
+        if (c[0] != 1 || c[1] != 0 || c[2] != 0) next.activeCount = i + 1;
+    }
     dsp->next = next;
     dsp->seenVersion = version;
     dsp->blendFrames = dsp->rampFrames;
 }
 
 static float filter(FilterBank *bank, float sample, size_t channel) {
-    sample *= bank->values[parameterCount - 1];
-    for (size_t i = 0; i < bands; ++i) {
-        const float *c = &bank->values[i * coefficients];
+    double value = sample * bank->values[parameterCount - 1];
+    for (size_t i = 0; i < bank->activeCount; ++i) {
+        const double *c = &bank->values[i * coefficients];
         if (c[0] == 1 && c[1] == 0 && c[2] == 0) continue;
-        float *history = bank->history[i][channel];
-        float output = sample * c[0] + history[0];
-        history[0] = sample * c[1] - output * c[3] + history[1];
-        history[1] = sample * c[2] - output * c[4];
-        if (fabsf(history[0]) < 1e-20f) history[0] = 0;
-        if (fabsf(history[1]) < 1e-20f) history[1] = 0;
-        sample = output;
+        double *history = bank->history[i][channel];
+        double output = value * c[0] + history[0];
+        history[0] = value * c[1] - output * c[3] + history[1];
+        history[1] = value * c[2] - output * c[4];
+        if (!isfinite(output) || !isfinite(history[0]) || !isfinite(history[1])) {
+            history[0] = history[1] = 0; value = 0; continue;
+        }
+        if (fabs(history[0]) < 1e-20) history[0] = 0;
+        if (fabs(history[1]) < 1e-20) history[1] = 0;
+        value = output;
     }
-    return sample;
+    return (float)value;
 }
 
 bool ad_dsp_set_voice_clarity(ADDSP *dsp, uint32_t mode, float strength) {

@@ -13,7 +13,7 @@ All features are individually scoped and integrated on a cumulative feature-bran
 | 07 | Universal microphone mute | Partial | Verified hardware mute for supported connected inputs, global mute-only shortcut; unsupported hardware/system-wide guarantees remain open |
 | 08 | Audio recording per application | Source implemented | Explicit post-mix CAF recording, persistent indicator, local files and deletion, bounded buffer, stop on route loss; more formats and native validation pending |
 | 09 | Microphone noise cancellation | Source implemented (external loopback) | Local noise suppression, explicit virtual device forwarding and privacy controls; native testing, AuralDock-owned driver and advanced separation pending |
-| 10 | 31-band parametric EQ | Pending | Independent parametric filters, validated ranges and sufficient DSP capacity |
+| 10 | 31-band parametric EQ | Source implemented | 31 independent peak/shelf bands, response graph, presets, correction layer and 49-filter DSP capacity; verification pending |
 | 11 | Spatial audio simulation | Pending | Clearly labeled stereo processing, no false Atmos claims |
 | 12 | Bass enhancement | Pending | Smooth bounded low-frequency effect |
 | 13 | Stereo balance control | Partial | Existing hardware balance; managed software balance pending |

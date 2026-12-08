@@ -158,8 +158,11 @@ public enum GainBoost: Int, Codable, CaseIterable, Sendable {
 }
 
 public struct EQFilter: Codable, Equatable, Sendable {
-    public enum Kind: Int32, Codable, Sendable {
+    public enum Kind: Int32, Codable, CaseIterable, Sendable {
         case peak, lowShelf, highShelf
+        public var title: String {
+            switch self { case .peak: "Peak"; case .lowShelf: "Low shelf"; case .highShelf: "High shelf" }
+        }
     }
 
     public let kind: Kind
@@ -186,13 +189,19 @@ public struct Equalizer: Codable, Equatable, Sendable {
     public var bypassed: Bool
     public var correction: [EQFilter]?
     public var preamp: Double?
+    /// When enabled, replaces the graphic layer; headphone correction stays independent.
+    public var parametricBands: [ParametricBand]?
+    public var parametricEnabled: Bool?
 
     public init(bandGains: [Double] = Array(repeating: 0, count: 10), bypassed: Bool = true,
-                correction: [EQFilter]? = nil, preamp: Double? = nil) {
+                correction: [EQFilter]? = nil, preamp: Double? = nil,
+                parametricBands: [ParametricBand]? = nil, parametricEnabled: Bool? = nil) {
         self.bandGains = bandGains
         self.bypassed = bypassed
         self.correction = correction
         self.preamp = preamp
+        self.parametricBands = parametricBands
+        self.parametricEnabled = parametricEnabled
     }
 
     public static let bass = Equalizer(bandGains: [3, 2, 0, 0, 0], bypassed: false)
@@ -201,7 +210,8 @@ public struct Equalizer: Codable, Equatable, Sendable {
     public var isValid: Bool {
         [5, 10].contains(bandGains.count) && bandGains.allSatisfy { (-12...12).contains($0) } &&
             (correction?.count ?? 0) <= 16 && (correction?.allSatisfy(\.isValid) ?? true) &&
-            (-40...12).contains(preamp ?? 0)
+            (-40...12).contains(preamp ?? 0) &&
+            (parametricBands.map { $0.count == 31 && Set($0.map(\.id)).count == 31 && $0.allSatisfy(\.isValid) } ?? (parametricEnabled != true))
     }
 
     public var filters: [EQFilter] {
@@ -210,7 +220,13 @@ public struct Equalizer: Codable, Equatable, Sendable {
             gain == 0 ? nil : EQFilter(kind: .peak, frequency: frequency, gain: gain,
                                       quality: bandGains.count == 5 ? 1.1 : 1.4)
         }
-        return graphic + (correction ?? [])
+        let custom = (parametricBands ?? []).filter(\.enabled).map(\.filter)
+        return (parametricEnabled == true ? custom : graphic) + (correction ?? [])
+    }
+
+    /// Conservative gain allowance used by the native engine and response preview.
+    public var effectivePreamp: Double {
+        preamp ?? -min(60, filters.reduce(0) { $0 + max(0, $1.gain) })
     }
 
     public var graphicGains: [Double] {

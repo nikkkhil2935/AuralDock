@@ -496,10 +496,9 @@ final class AudioIO {
         let filters = request.equalizer.filters.map {
             ADEQFilter(kind: $0.kind.rawValue, frequency: $0.frequency, gain: $0.gain, quality: $0.quality)
         }
-        let headroom = -min(60, filters.reduce(0) { $0 + max(0, $1.gain) })
         guard filters.withUnsafeBufferPointer({
             ad_dsp_set_filters(dsp, $0.baseAddress, $0.count,
-                               request.equalizer.preamp ?? headroom, request.equalizer.bypassed)
+                               request.equalizer.effectivePreamp, request.equalizer.bypassed)
         }) else { throw BackendError.invalidSettings }
         guard request.voiceClarity.isValid,
               ad_dsp_set_voice_clarity(dsp, request.voiceClarity.mode.rawValue,
