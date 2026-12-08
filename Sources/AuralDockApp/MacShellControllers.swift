@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import OSLog
+import Observation
 import SwiftUI
 import AuralDockCore
 import AuralDockMac
@@ -142,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = viewModel.isOnboardingPresented
             _ = viewModel.isPanelPresented
             _ = viewModel.isInCallContext
+            _ = viewModel.snapshot.processes
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.syncPresentedSurfaces()
@@ -388,7 +390,8 @@ final class NotchPanelController: NSObject {
     private let onOpenSettings: (SettingsSection) -> Void
     private let onQuit: () -> Void
     private var panel: NSPanel?
-    private var isExpanded = false
+    private let panelState = NotchPanelState()
+    private var isExpanded: Bool { panelState.expanded }
     private var hoverTask: Task<Void, Never>?
     private var screenObserver: (any NSObjectProtocol)?
     private var outsideClickMonitor: Any?
@@ -424,7 +427,7 @@ final class NotchPanelController: NSObject {
 
     func setExpanded(_ expanded: Bool, animated: Bool = true) {
         guard isExpanded != expanded else { return }
-        isExpanded = expanded
+        panelState.expanded = expanded
         rebuildPanelFrame(animated: animated)
         if expanded {
             outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
@@ -444,18 +447,24 @@ final class NotchPanelController: NSObject {
 
     func syncVisibility() {
         guard viewModel.preferences.notchEnabled, let screen = notchScreen() else {
+            setExpanded(false, animated: false)
+            hoverTask?.cancel()
+            panelState.visible = false
             panel?.orderOut(nil)
-            isExpanded = false
             return
         }
         let shouldHideIdle = viewModel.preferences.notchAutoHideWhenIdle
             && !isExpanded
             && viewModel.readiness.state == .verified
             && !viewModel.isInCallContext
+            && !(viewModel.snapshot.processes ?? []).contains(where: { $0.isPlaying })
         if shouldHideIdle {
+            hoverTask?.cancel()
+            panelState.visible = false
             panel?.orderOut(nil)
             return
         }
+        panelState.visible = true
         ensurePanel(for: screen)
         rebuildPanelFrame(animated: false)
         panel?.orderFrontRegardless()
@@ -484,11 +493,8 @@ final class NotchPanelController: NSObject {
         let host = NSHostingController(
             rootView: NotchHostView(
                 viewModel: viewModel,
-                isExpanded: Binding(
-                    get: { [weak self] in self?.isExpanded ?? false },
-                    set: { [weak self] next in self?.setExpanded(next) }
-                ),
-                notchHeight: max(30, screen.safeAreaInsets.top),
+                panelState: panelState,
+                onSetExpanded: { [weak self] next in self?.setExpanded(next) },
                 onHoverChanged: { [weak self] hovering in
                     self?.handleHover(hovering)
                 },
@@ -518,13 +524,11 @@ final class NotchPanelController: NSObject {
     private func rebuildPanelFrame(animated: Bool) {
         guard let panel, let screen = notchScreen() else { return }
         let notchHeight = max(30, screen.safeAreaInsets.top)
-        let width: CGFloat = isExpanded ? AuralTokens.notchExpandedWidth : 210
-        let height: CGFloat = isExpanded ? 620 : notchHeight
+        let width: CGFloat = isExpanded ? AuralTokens.notchExpandedWidth : 300
+        let height: CGFloat = isExpanded ? min(660, screen.frame.height - notchHeight - 12) : 36
         let x = screen.frame.midX - width / 2
-        // Anchor directly below the physical notch cutout when expanded, or flush within the top safe area when collapsed.
-        let y = isExpanded
-            ? (screen.frame.maxY - notchHeight - height)
-            : (screen.frame.maxY - notchHeight)
+        // Both states remain below the physical camera housing.
+        let y = screen.frame.maxY - notchHeight - height
         let frame = NSRect(x: x, y: y, width: width, height: height)
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { context in

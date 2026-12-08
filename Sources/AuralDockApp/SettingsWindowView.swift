@@ -548,6 +548,21 @@ struct SettingsWindowView: View {
                     set: { enabled in viewModel.updatePreferences { $0.notchEnabled = enabled } }
                 ))
 
+                Toggle("Show Music and Spotify playback controls", isOn: Binding(
+                    get: { viewModel.preferences.smartNotchMediaEnabled == true },
+                    set: { enabled in viewModel.updatePreferences { $0.smartNotchMediaEnabled = enabled } }
+                ))
+                .disabled(!viewModel.preferences.notchEnabled)
+                Text("Optional: macOS may ask for Automation permission. Only running supported players are queried; no audio is captured for media controls.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Download Spotify cover artwork", isOn: Binding(
+                    get: { viewModel.preferences.smartNotchOnlineArtwork == true },
+                    set: { enabled in viewModel.updatePreferences { $0.smartNotchOnlineArtwork = enabled } }
+                ))
+                .disabled(!viewModel.preferences.notchEnabled || viewModel.preferences.smartNotchMediaEnabled != true)
+                Text("Music artwork is read locally. Spotify cover downloads contact its image CDN and are off by default.")
+                    .font(.caption).foregroundStyle(.secondary)
+
                 Toggle("Expand notch panel on hover (with debounce)", isOn: Binding(
                     get: { viewModel.preferences.notchHoverToExpand },
                     set: { enabled in viewModel.updatePreferences { $0.notchHoverToExpand = enabled } }
