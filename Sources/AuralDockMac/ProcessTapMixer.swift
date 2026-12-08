@@ -73,8 +73,8 @@ final class ProcessTapMixer: AudioMixer {
                 try old.close()
                 sessions.removeValue(forKey: request.bundleID)
             }
-            sessions[request.bundleID] = next
             try next.update(request)
+            sessions[request.bundleID] = next
             lastFailedSamples.removeValue(forKey: request.bundleID)
         } catch let failure {
             if let sample = next.healthSample { lastFailedSamples[request.bundleID] = sample }

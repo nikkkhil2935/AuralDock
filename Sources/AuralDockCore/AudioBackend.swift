@@ -862,7 +862,13 @@ public final class AudioBackend {
             }
             if let mic = hardware.microphoneNoiseStatus, mic.capturesAudio, destinations.contains(mic.destinationUID) {
                 // Do not share the dedicated microphone bus with managed playback.
-                try? stopMicrophoneNoise()
+                do { try stopMicrophoneNoise() }
+                catch {
+                    mixer.suspend(bundle)
+                    failedApps.insert(bundle)
+                    record(.tapError, .failed, .output, inventory, uid, at: date)
+                    continue
+                }
             }
             let timerFactor = sleepTimerBook.multiplier(for: bundle, at: timerNow)
             if case .paused = mode {
@@ -904,7 +910,8 @@ public final class AudioBackend {
                 mixer.suspend(bundle)
                 failedApps.insert(bundle)
                 // Fail open only when no mute was requested and the intended route is still the system route.
-                if !(mix.experimentalMixedRates == true && !extraOutputs.isEmpty),
+                // Never discard an explicit multi-output or active ducking policy on failure.
+                if extraOutputs.isEmpty, (caps[bundle] ?? 1) >= 1,
                    !mix.muted, !sleepTimerBook.contains(bundle), mix.listeningLimit?.enabled != true, mix.gain > 0, profile.managedGainCeiling > 0,
                    profile.softwareMutedOutputs?.contains(uid) != true,
                    profile.softwareOutputLevels?[uid] != 0,

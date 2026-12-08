@@ -45,6 +45,8 @@ public struct MeetingDetector: Sendable {
         if let lastObservation, lastObservation.duration(to: now) > .seconds(3) {
             // Never infer continuous evidence across sleep or a polling gap.
             candidates.removeAll()
+            // Expire confirmed calls before refreshing evidence after a long gap.
+            active = active.filter { $0.value.duration(to: now) < .seconds(8) }
         }
         lastObservation = now
         var inputs = Set<String>()

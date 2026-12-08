@@ -1,6 +1,6 @@
 # Feature program — implementation-only stage
 
-All features are individually scoped and integrated on a cumulative feature-branch chain. No application build, pull request, merge to main, packaging or release during this stage. Source implementation is not a verified feature. Native compilation, tests, real-device checks, security/privacy checks and release gates follow integration. No claims of full isolation or unsupported macOS capability without evidence.
+All features were individually scoped and integrated on a cumulative feature-branch chain. Integration audit is now authorized; see [integrated audit](integrated-audit.md). Development builds/tests are allowed on the audit branch; production release and main merge remain gated. Source implementation is not a verified feature. Native compilation, tests, real-device checks, security/privacy checks and release gates follow integration. No claims of full isolation or unsupported macOS capability without evidence.
 
 | ID | Feature | State | Acceptance / boundary |
 |---|---|---|---|

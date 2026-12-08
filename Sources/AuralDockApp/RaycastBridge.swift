@@ -32,7 +32,7 @@ final class RaycastBridge {
 
     private func privateDirectory(create: Bool) -> Bool {
         if create {
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                        attributes: [.posixPermissions: 0o700])
         }
         var info = stat()

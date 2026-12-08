@@ -401,6 +401,7 @@ struct AudioBackendTests {
         settings.profiles[0].appMixes[bundle] = AppMix(outputUID: "speaker")
         try backend.updateSettings(settings)
         try backend.enableMixing(for: bundle)
+        let requestsBefore = mixer.requests
         hardware.exclusiveOwners = ["usb-mic-private": -1, "bt": -1, "speaker": 123]
         let before = store.settings
         let report = backend.scanAudioConflicts(runningApps: [.init(pid:123,bundleID:"com.bitgapp.eqmac",name:"eqMac")], selfPID: 999)
@@ -410,7 +411,7 @@ struct AudioBackendTests {
         #expect(report.findings.contains { $0.kind == .exclusiveAccess })
         #expect(report.findings.contains { $0.kind == .utilityRunning })
         #expect(hardware.writes.isEmpty)
-        #expect(mixer.requests.isEmpty)
+        #expect(mixer.requests == requestsBefore)
         #expect(store.settings == before)
     }
 

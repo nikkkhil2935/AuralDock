@@ -69,7 +69,8 @@ public enum ContextProfilePolicy {
             let left = a.appMixes[id] ?? AppMix()
             let right = b.appMixes[id] ?? AppMix()
             return left.outputUID == right.outputUID &&
-                (left.additionalOutputUIDs ?? []) == (right.additionalOutputUIDs ?? [])
+                (left.additionalOutputUIDs ?? []) == (right.additionalOutputUIDs ?? []) &&
+                (left.experimentalMixedRates == true) == (right.experimentalMixedRates == true)
         }
     }
 }
