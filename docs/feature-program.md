@@ -28,7 +28,7 @@ All features are individually scoped and integrated on a cumulative feature-bran
 | 22 | Audio Unit plugin support | Partial | AU effect discovery, ordered saved chains, parameter overrides, isolated synthetic offline probe and reported latency; signed helper packaging, native verification and realtime hosting pending |
 | 23 | Raycast integration | Source implemented | Opt-in local snapshot, searchable Raycast commands, strict URL requests and native confirmation; extension build and Mac verification pending |
 | 24 | Local MCP server for AI control | Source implemented | Local stdio server, independent opt-in read export, double write opt-in, strict requests and native confirmation; dependency/client and Mac verification pending |
-| 25 | Audio usage statistics | Pending | Local opt-in aggregate counters, reset and no content collection |
+| 25 | Audio usage statistics | Source implemented | Opt-in daily aggregates, per-app observed stream duration, default/managed output estimates, weekly charts, 7/30-day retention and reset; native verification pending |
 | 26 | Automatic application updates | Pending | Signed releases/feed, verification, rollback and user control |
 | 27 | Preset import and export | Pending | Versioned validated format, size bounds and no secrets |
 | 28 | Audio engine health monitoring | Partial | Existing watchdog/health; telemetry, diagnostics and recovery validation pending |

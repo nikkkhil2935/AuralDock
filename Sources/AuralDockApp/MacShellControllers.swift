@@ -47,7 +47,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             let runtime = try MacAudioRuntime(allowExperimentalMixer: true)
             let preferencesStore = PreferencesStore(file: prefsURL)
-            let model = AuralDockViewModel(runtime: runtime, preferencesStore: preferencesStore)
+            let usageFile = prefsURL.deletingLastPathComponent()
+                .appendingPathComponent("Usage", isDirectory: true).appendingPathComponent("usage-v1.json")
+            let model = AuralDockViewModel(runtime: runtime, preferencesStore: preferencesStore, audioUsageFile: usageFile)
             model.onSystemPrivacyRequested = {
                 SystemSettingsOpener.openMicrophonePrivacy()
             }

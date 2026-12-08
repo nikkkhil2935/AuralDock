@@ -67,6 +67,7 @@ public final class AuralDockViewModel {
     public let preferencesStore: PreferencesStore
     private let clock: () -> Date
     private var updatesTask: Task<Void, Never>?
+    public let audioUsage: AudioUsageSession
 
     public private(set) var snapshot: BackendSnapshot
     public private(set) var preflight: Preflight
@@ -158,11 +159,13 @@ public final class AuralDockViewModel {
     public init(
         runtime: any AudioRuntimeDriving,
         preferencesStore: PreferencesStore = PreferencesStore(),
-        clock: @escaping () -> Date = { .now }
+        clock: @escaping () -> Date = { .now },
+        audioUsageFile: URL? = nil
     ) {
         self.runtime = runtime
         self.preferencesStore = preferencesStore
         self.clock = clock
+        self.audioUsage = AudioUsageSession(file: audioUsageFile)
         runtime.backend.configureMeetingDetection(Self.meetingConfiguration(preferencesStore.preferences))
         let initial = runtime.backend.refresh(at: clock())
         self.snapshot = initial
@@ -173,6 +176,7 @@ public final class AuralDockViewModel {
             !preferencesStore.preferences.onboardingDismissed
         reloadOutputControls()
         alertVolume = runtime.backend.alertVolume()
+        updateAudioUsage()
     }
 
     public var backend: AudioBackend { runtime.backend }
@@ -330,6 +334,8 @@ public final class AuralDockViewModel {
     public func shutdown() throws {
         do {
             try runtime.shutdown()
+            audioUsage.flush()
+            audioUsage.disconnect()
             stopObserving()
         } catch {
             lastError = DiagnosticsCopy.message(for: error)
@@ -357,6 +363,7 @@ public final class AuralDockViewModel {
         microphoneNoiseStatus = backend.microphoneNoiseStatus
         updateMicrophoneActivityWarnings()
         updateListeningHistory(next)
+        updateAudioUsage()
         preflight = next.preflight
         incidents = backend.store.incidents(at: clock()).reversed()
         if let selected = selectedControlOutputUID,
@@ -1353,11 +1360,25 @@ public final class AuralDockViewModel {
             let before = Self.meetingConfiguration(preferencesStore.preferences)
             try preferencesStore.update(transform)
             let after = Self.meetingConfiguration(preferencesStore.preferences)
+            updateAudioUsage()
             if before != after {
                 backend.configureMeetingDetection(after)
                 refreshNow()
             }
         }
+    }
+
+    private func updateAudioUsage() {
+        audioUsage.configure(enabled: preferences.audioUsageEnabled == true,
+                             retentionDays: preferences.audioUsageRetentionDays ?? 30, at: clock())
+        guard preferences.audioUsageEnabled == true else { return }
+        let observation = AudioUsageObservation(snapshot: snapshot,
+            ignored: preferences.ignoredBundleIDs, hidden: preferences.hiddenDevices ?? [])
+        audioUsage.observe(observation, at: clock(), monotonic: .now)
+    }
+
+    public func resetAudioUsage() {
+        audioUsage.reset()
     }
 
     public func clearError() {

@@ -14,6 +14,7 @@ public struct BackendSnapshot: Sendable {
     public let storageNeedsAttention: Bool
     public var sleepTimers: [String: AudioSleepTimerStatus] = [:]
     public var meetingDetection: MeetingDetectionStatus = .off
+    public var observedManagedOutputs: [String: [String]] = [:]
 }
 
 public enum BackendMode: Equatable, Sendable {
@@ -918,6 +919,7 @@ public final class AudioBackend {
                                lastVerifiedAt: lastVerifiedAt, issues: issues,
                                storageNeedsAttention: storageNeedsAttention,
                                sleepTimers: sleepTimerBook.statuses(at: sleepClock()),
-                               meetingDetection: meetingDetectionStatus)
+                               meetingDetection: meetingDetectionStatus,
+                               observedManagedOutputs: managedOutputs.filter { health[$0.key] == .rendering })
     }
 }

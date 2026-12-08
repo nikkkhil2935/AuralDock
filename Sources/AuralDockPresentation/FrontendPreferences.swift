@@ -218,6 +218,8 @@ public struct FrontendPreferences: Codable, Equatable, Sendable {
     public var raycastIntegrationEnabled: Bool?
     public var mcpIntegrationEnabled: Bool?
     public var mcpAllowChanges: Bool?
+    public var audioUsageEnabled: Bool?
+    public var audioUsageRetentionDays: Int?
     public var volumeStep: VolumeStep?
     public var appearance: AppearanceChoice?
     public var popupDensity: PopupDensity?
