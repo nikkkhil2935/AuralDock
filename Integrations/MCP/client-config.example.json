@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "auraldock": {
+      "command": "/absolute/path/to/Integrations/MCP/.venv/bin/python",
+      "args": [
+        "/absolute/path/to/Integrations/MCP/server.py"
+      ]
+    }
+  }
+}

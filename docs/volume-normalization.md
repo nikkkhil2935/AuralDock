@@ -1,0 +1,4 @@
+# Smart Volume Normalization
+Per-app, stereo-linked RMS leveler. Target presets −24, −20 and −16 dBFS. Optional saved configuration; defaults off. Attenuation is limited to −12 dB and boost to +6 dB, with no boost below −40 dBFS measured RMS. Faster attenuation, slower recovery, smooth bypass and final limiter. Runs after voice shaping and EQ, before user gain/mute, so neither a mute nor the existing output volume is overridden. No recording, network or additional tap.
+
+This is an adaptive RMS estimate, not EBU R128 / ITU BS.1770 LUFS normalization and not ad detection. Sudden transients are still handled by the existing limiter. Full test execution and physical hardware listening remain deferred. Validate matched audio, quiet passages, transients, gain changes, CPU, multiple sample rates and device switching.

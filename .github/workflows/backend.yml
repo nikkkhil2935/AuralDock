@@ -25,16 +25,40 @@ jobs:
         with:
           persist-credentials: false
       - run: swift test
-      - run: swift build -c release --product auraldock-audio-check
+      - name: Build audio-check executable
+        if: ${{ !cancelled() }}
+        run: swift build -c release --product auraldock-audio-check
       - name: Package the Apple silicon app
+        id: package
+        if: ${{ !cancelled() }}
         run: bash scripts/package-app.sh --development
       - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
           name: AuralDock-macOS-arm64
           path: |
             build/AuralDock-macOS-arm64.zip
             build/AuralDock-macOS-arm64.dmg
           if-no-files-found: error
+  integration-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile and run standalone virtual audio ring tests (not the HAL driver)
+        run: |
+          c++ -std=c++17 -O2 -Wall -Wextra -Werror Driver/VirtualAudio/LoopbackTests.cpp -o /tmp/auraldock-loopback-tests
+          /tmp/auraldock-loopback-tests
+      - name: Run local MCP bridge tests (no SDK or live app required)
+        working-directory: Integrations/MCP
+        run: python3 -m unittest -v test_bridge
+      - name: Validate Raycast and MCP manifests
+        run: |
+          python3 -m json.tool Integrations/Raycast/package.json >/dev/null
+          python3 -m json.tool Integrations/Raycast/tsconfig.json >/dev/null
+          python3 -m json.tool Integrations/MCP/client-config.example.json >/dev/null
   compatibility:
     needs: build
     strategy:
@@ -70,7 +94,7 @@ jobs:
             | grep 'AuralDock finished launching'
 
   release:
-    needs: [build, compatibility]
+    needs: [build, compatibility, integration-checks]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 5

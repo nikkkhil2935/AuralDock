@@ -104,6 +104,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Codable, Sendabl
     case toggleMeetingMode
     case toggleInputGuard
     case appVolumeUp, appVolumeDown, appMute
+    case muteConnectedMicrophones
 
     public var id: String { rawValue }
 
@@ -117,6 +118,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable, Codable, Sendabl
         case .appVolumeUp: "App Volume Up"
         case .appVolumeDown: "App Volume Down"
         case .appMute: "Mute or Unmute App"
+        case .muteConnectedMicrophones: "Mute connected microphones"
         }
     }
 }
@@ -158,6 +160,7 @@ public struct ShortcutBinding: Codable, Equatable, Sendable {
         .appVolumeUp: ShortcutBinding(key: "9", command: true, option: true),
         .appVolumeDown: ShortcutBinding(key: "8", command: true, option: true),
         .appMute: ShortcutBinding(key: "0", command: true, option: true),
+        .muteConnectedMicrophones: ShortcutBinding(key: "M", command: true, option: true, shift: true),
     ]
 }
 
@@ -194,6 +197,11 @@ public enum VolumeHUDStyle: String, CaseIterable, Codable, Sendable {
 
 public struct FrontendPreferences: Codable, Equatable, Sendable {
     public var notchEnabled: Bool = true
+    // Optional keys preserve previously stored preference files.
+    public var smartNotchMediaEnabled: Bool?
+    public var smartNotchOnlineArtwork: Bool?
+    public var airPodsBatteryEnabled: Bool?
+    public var airPodsLowBatteryWarnings: Bool?
     public var notchHoverToExpand: Bool = false
     public var notchAutoHideWhenIdle: Bool = false
     public var transientHUDEnabled: Bool = true
@@ -202,8 +210,18 @@ public struct FrontendPreferences: Codable, Equatable, Sendable {
     public var cameraPreviewOptIn: Bool = false
     public var ignoredBundleIDs: Set<String> = []
     public var extraMeetingBundleIDs: Set<String> = []
+    public var automaticMeetingDetection: Bool?
+    public var microphoneActivityIndicator: Bool?
+    public var microphoneActivityWarnings: Bool?
     public var shortcutBindings: [ShortcutAction: ShortcutBinding] = ShortcutBinding.defaults
     public var allowAudioControlLinks: Bool?
+    public var raycastIntegrationEnabled: Bool?
+    public var mcpIntegrationEnabled: Bool?
+    public var mcpAllowChanges: Bool?
+    public var audioUsageEnabled: Bool?
+    public var audioUsageRetentionDays: Int?
+    public var automaticUpdateChecks: Bool?
+    public var updateChannel: UpdateChannel?
     public var volumeStep: VolumeStep?
     public var appearance: AppearanceChoice?
     public var popupDensity: PopupDensity?

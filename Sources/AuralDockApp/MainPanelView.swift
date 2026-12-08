@@ -12,6 +12,8 @@ struct MainPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            RecordingStatusBanner(viewModel: viewModel)
+            MicrophoneNoiseBanner(viewModel: viewModel)
             panelHeader
                 .padding(.horizontal, AuralTokens.spacingL)
                 .padding(.top, AuralTokens.spacingM)
@@ -237,7 +239,7 @@ struct MainPanelView: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                Text("Local-first • No audio recorded")
+                Text("Local-first • Recording is opt-in")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }

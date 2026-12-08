@@ -64,12 +64,15 @@ public struct AudioProcess: Identifiable, Equatable, Sendable {
     public let pid: Int32
     public let bundleID: String?
     public let isPlaying: Bool
+    /// HAL input stream activity, not proof of microphone content or a call.
+    public let isRunningInput: Bool?
 
-    public init(id: UInt32, pid: Int32, bundleID: String?, isPlaying: Bool) {
+    public init(id: UInt32, pid: Int32, bundleID: String?, isPlaying: Bool, isRunningInput: Bool? = nil) {
         self.id = id
         self.pid = pid
         self.bundleID = bundleID
         self.isPlaying = isPlaying
+        self.isRunningInput = isRunningInput
     }
 }
 
@@ -84,6 +87,43 @@ public struct Fallback: Codable, Equatable, Sendable {
     }
 }
 
+public enum VoiceClarityMode: UInt32, Codable, CaseIterable, Sendable {
+    case off = 0, speech = 1, dialogue = 2, noisyAudio = 3
+
+    public var title: String {
+        switch self {
+        case .off: "Off"
+        case .speech: "Speech"
+        case .dialogue: "Movie Dialogue"
+        case .noisyAudio: "Noisy Audio"
+        }
+    }
+}
+
+public struct VoiceClarity: Codable, Equatable, Sendable {
+    public var mode: VoiceClarityMode
+    public var strength: Double
+
+    public init(mode: VoiceClarityMode = .off, strength: Double = 0.65) {
+        self.mode = mode
+        self.strength = strength
+    }
+
+    public var isValid: Bool { strength.isFinite && (0...1).contains(strength) }
+    public static let off = VoiceClarity()
+}
+
+public struct VolumeNormalization: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var targetDBFS: Double
+    public init(enabled: Bool = false, targetDBFS: Double = -20) {
+        self.enabled = enabled
+        self.targetDBFS = targetDBFS
+    }
+    public var isValid: Bool { targetDBFS.isFinite && (-30 ... -12).contains(targetDBFS) }
+    public static let off = VolumeNormalization()
+}
+
 public struct AppMix: Codable, Equatable, Sendable {
     public var gain: Double = 1
     public var muted = false
@@ -92,10 +132,20 @@ public struct AppMix: Codable, Equatable, Sendable {
     public var boost: GainBoost?
     public var equalizer: Equalizer?
     public var loudnessCompensation: Bool?
+    public var voiceClarity: VoiceClarity?
+    public var normalization: VolumeNormalization?
+    public var spatial: SpatialSimulation?
+    public var bassEnhancement: BassEnhancement?
+    public var stereoBalance: StereoBalance?
+    public var monoAudio: MonoAudio?
+    public var listeningLimit: ListeningLimit?
+    public var audioDelay: AudioDelay?
+    public var audioUnitChain: AudioUnitChain?
+    public var experimentalMixedRates: Bool?
 
     public init(gain: Double = 1, muted: Bool = false, outputUID: String? = nil,
                 additionalOutputUIDs: [String]? = nil, boost: GainBoost? = nil, equalizer: Equalizer? = nil,
-                loudnessCompensation: Bool? = nil) {
+                loudnessCompensation: Bool? = nil, voiceClarity: VoiceClarity? = nil, normalization: VolumeNormalization? = nil, spatial: SpatialSimulation? = nil, bassEnhancement: BassEnhancement? = nil, stereoBalance: StereoBalance? = nil, monoAudio: MonoAudio? = nil, listeningLimit: ListeningLimit? = nil, audioDelay: AudioDelay? = nil, audioUnitChain: AudioUnitChain? = nil, experimentalMixedRates: Bool? = nil) {
         self.gain = gain
         self.muted = muted
         self.outputUID = outputUID
@@ -103,6 +153,16 @@ public struct AppMix: Codable, Equatable, Sendable {
         self.boost = boost
         self.equalizer = equalizer
         self.loudnessCompensation = loudnessCompensation
+        self.voiceClarity = voiceClarity
+        self.normalization = normalization
+        self.spatial = spatial
+        self.bassEnhancement = bassEnhancement
+        self.stereoBalance = stereoBalance
+        self.monoAudio = monoAudio
+        self.listeningLimit = listeningLimit
+        self.audioDelay = audioDelay
+        self.audioUnitChain = audioUnitChain
+        self.experimentalMixedRates = experimentalMixedRates
     }
 
     public func effectiveGain(ceiling: Double, meetingLevel: Double?) -> Double {
@@ -117,8 +177,11 @@ public enum GainBoost: Int, Codable, CaseIterable, Sendable {
 }
 
 public struct EQFilter: Codable, Equatable, Sendable {
-    public enum Kind: Int32, Codable, Sendable {
+    public enum Kind: Int32, Codable, CaseIterable, Sendable {
         case peak, lowShelf, highShelf
+        public var title: String {
+            switch self { case .peak: "Peak"; case .lowShelf: "Low shelf"; case .highShelf: "High shelf" }
+        }
     }
 
     public let kind: Kind
@@ -145,13 +208,19 @@ public struct Equalizer: Codable, Equatable, Sendable {
     public var bypassed: Bool
     public var correction: [EQFilter]?
     public var preamp: Double?
+    /// When enabled, replaces the graphic layer; headphone correction stays independent.
+    public var parametricBands: [ParametricBand]?
+    public var parametricEnabled: Bool?
 
     public init(bandGains: [Double] = Array(repeating: 0, count: 10), bypassed: Bool = true,
-                correction: [EQFilter]? = nil, preamp: Double? = nil) {
+                correction: [EQFilter]? = nil, preamp: Double? = nil,
+                parametricBands: [ParametricBand]? = nil, parametricEnabled: Bool? = nil) {
         self.bandGains = bandGains
         self.bypassed = bypassed
         self.correction = correction
         self.preamp = preamp
+        self.parametricBands = parametricBands
+        self.parametricEnabled = parametricEnabled
     }
 
     public static let bass = Equalizer(bandGains: [3, 2, 0, 0, 0], bypassed: false)
@@ -160,7 +229,8 @@ public struct Equalizer: Codable, Equatable, Sendable {
     public var isValid: Bool {
         [5, 10].contains(bandGains.count) && bandGains.allSatisfy { (-12...12).contains($0) } &&
             (correction?.count ?? 0) <= 16 && (correction?.allSatisfy(\.isValid) ?? true) &&
-            (-40...12).contains(preamp ?? 0)
+            (-40...12).contains(preamp ?? 0) &&
+            (parametricBands.map { $0.count == 31 && Set($0.map(\.id)).count == 31 && $0.allSatisfy(\.isValid) } ?? (parametricEnabled != true))
     }
 
     public var filters: [EQFilter] {
@@ -169,7 +239,13 @@ public struct Equalizer: Codable, Equatable, Sendable {
             gain == 0 ? nil : EQFilter(kind: .peak, frequency: frequency, gain: gain,
                                       quality: bandGains.count == 5 ? 1.1 : 1.4)
         }
-        return graphic + (correction ?? [])
+        let custom = (parametricBands ?? []).filter(\.enabled).map(\.filter)
+        return (parametricEnabled == true ? custom : graphic) + (correction ?? [])
+    }
+
+    /// Conservative gain allowance used by the native engine and response preview.
+    public var effectivePreamp: Double {
+        preamp ?? -min(60, filters.reduce(0) { $0 + max(0, $1.gain) })
     }
 
     public var graphicGains: [Double] {
@@ -213,6 +289,7 @@ public struct Profile: Identifiable, Codable, Equatable, Sendable {
     public var appMixes: [String: AppMix] = [:]
     public var equalizers: [String: Equalizer] = [:]
     public var meetingLevels: [String: Double] = [:]
+    public var duckingRules: [AudioDuckingRule]?
     public var managedGainCeiling: Double = 1
     public var automaticallyPreferOutputs: Bool?
     public var softwareOutputLevels: [String: Double]?
@@ -234,10 +311,13 @@ public struct Profile: Identifiable, Codable, Equatable, Sendable {
         (inputFallbacks + outputFallbacks).allSatisfy { !$0.uid.isEmpty } &&
         (0...1).contains(managedGainCeiling) &&
         appMixes.allSatisfy { !$0.key.isEmpty && (0...1).contains($0.value.gain) &&
-            $0.value.outputUID?.isEmpty != true && ($0.value.equalizer?.isValid ?? true) &&
+            $0.value.outputUID?.isEmpty != true && ($0.value.equalizer?.isValid ?? true) && ($0.value.voiceClarity?.isValid ?? true) && ($0.value.normalization?.isValid ?? true) && ($0.value.spatial?.isValid ?? true) && ($0.value.bassEnhancement?.isValid ?? true) && ($0.value.stereoBalance?.isValid ?? true) && ($0.value.monoAudio?.isValid ?? true) && ($0.value.listeningLimit?.isValid ?? true) && ($0.value.audioDelay?.isValid ?? true) && ($0.value.audioUnitChain?.isValid ?? true) &&
             ($0.value.additionalOutputUIDs?.count ?? 0) <= 3 &&
             Set($0.value.additionalOutputUIDs ?? []).count == ($0.value.additionalOutputUIDs?.count ?? 0) &&
             ($0.value.additionalOutputUIDs?.allSatisfy { !$0.isEmpty } ?? true) } &&
+        (duckingRules?.count ?? 0) <= 64 &&
+        Set((duckingRules ?? []).map(\.id)).count == (duckingRules?.count ?? 0) &&
+        (duckingRules?.allSatisfy(\.isValid) ?? true) &&
         meetingLevels.allSatisfy { !$0.key.isEmpty && (0...1).contains($0.value) } &&
         (softwareOutputLevels?.allSatisfy { !$0.key.isEmpty && (0...1).contains($0.value) } ?? true) &&
         equalizers.allSatisfy { !$0.key.isEmpty && $0.value.isValid }

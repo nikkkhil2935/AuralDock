@@ -67,6 +67,7 @@ public final class AuralDockViewModel {
     public let preferencesStore: PreferencesStore
     private let clock: () -> Date
     private var updatesTask: Task<Void, Never>?
+    public let audioUsage: AudioUsageSession
 
     public private(set) var snapshot: BackendSnapshot
     public private(set) var preflight: Preflight
@@ -80,11 +81,73 @@ public final class AuralDockViewModel {
     public private(set) var previewExpiresAt: Date?
     public private(set) var canUndoProfile: Bool = false
 
+    private var microphoneActivityWarningState = MicrophoneActivityWarningState()
+    public var microphoneActivity: MicrophoneActivityReport {
+        MicrophoneActivityReport(processes: snapshot.processes)
+    }
+    public var localMicrophoneActive: Bool {
+        isRunningMicTest || microphoneNoiseStatus?.capturesAudio == true
+    }
+    public var showMicrophoneActivity: Bool {
+        localMicrophoneActive || (preferences.microphoneActivityIndicator == true && !microphoneActivity.active.isEmpty)
+    }
+    private func updateMicrophoneActivityWarnings() {
+        guard preferences.microphoneActivityIndicator == true,
+              preferences.microphoneActivityWarnings == true, !preferences.quietNotifications else {
+            microphoneActivityWarningState.reset()
+            return
+        }
+        let report = microphoneActivity
+        let newlyActive = microphoneActivityWarningState.observe(report, at: .now)
+        guard !newlyActive.isEmpty else { return }
+        let names = newlyActive.prefix(3).map { item in
+            item.bundleID.map { AudioAppCatalog.displayName(for: $0) } ?? "Unknown audio process"
+        }
+        showToast(title: "Audio input activity detected",
+                  detail: names.joined(separator: ", ") + (newlyActive.count > 3 ? " and others" : "") + " · not proof of recording.")
+    }
+
     public private(set) var isRunningMicTest: Bool = false
     public private(set) var isRunningToneTest: Bool = false
     public private(set) var micTestPeak: Double?
     public private(set) var micTestCheckedAt: Date?
     public private(set) var toneTestCheckedAt: Date?
+
+    public private(set) var airPodsBatteryReport: AirPodsBatteryReport?
+    public private(set) var airPodsBatteryRefreshing = false
+    public var onAirPodsBatteryRefresh: (() -> Void)?
+    public var onCheckForUpdates: (() -> Void)?
+    public private(set) var updateStatus: UpdateAvailability = .unavailable
+    public func publishUpdateStatus(_ status: UpdateAvailability) {
+        if updateStatus != status { updateStatus = status }
+    }
+    private var batteryWarningState = AirPodsWarningState()
+
+    public func setAirPodsBatteryRefreshing(_ refreshing: Bool) {
+        airPodsBatteryRefreshing = refreshing
+    }
+
+    public func publishAirPodsBattery(_ report: AirPodsBatteryReport?) {
+        guard preferences.airPodsBatteryEnabled == true else {
+            airPodsBatteryReport = nil
+            batteryWarningState = AirPodsWarningState()
+            return
+        }
+        guard let report else { airPodsBatteryReport = nil; return }
+        airPodsBatteryReport = report
+        if preferences.airPodsLowBatteryWarnings == true, !preferences.quietNotifications {
+            let warnings = batteryWarningState.evaluate(report.devices)
+            if let warning = warnings.first {
+                showToast(title: "Headphone battery low", detail: "\(warning.name) · \(warning.percent)% (reported by macOS)")
+            }
+        } else { batteryWarningState = AirPodsWarningState() }
+    }
+
+    public var activeAirPodsBattery: AirPodsBatteryDevice? {
+        guard preferences.airPodsBatteryEnabled == true, let output = currentOutputEndpoint,
+              output.transport == .bluetooth else { return nil }
+        return airPodsBatteryReport?.uniqueDevice(named: output.name)
+    }
 
     public private(set) var lastError: String?
     public private(set) var toast: ToastFeedback?
@@ -101,11 +164,14 @@ public final class AuralDockViewModel {
     public init(
         runtime: any AudioRuntimeDriving,
         preferencesStore: PreferencesStore = PreferencesStore(),
-        clock: @escaping () -> Date = { .now }
+        clock: @escaping () -> Date = { .now },
+        audioUsageFile: URL? = nil
     ) {
         self.runtime = runtime
         self.preferencesStore = preferencesStore
         self.clock = clock
+        self.audioUsage = AudioUsageSession(file: audioUsageFile)
+        runtime.backend.configureMeetingDetection(Self.meetingConfiguration(preferencesStore.preferences))
         let initial = runtime.backend.refresh(at: clock())
         self.snapshot = initial
         self.preflight = initial.preflight
@@ -115,6 +181,7 @@ public final class AuralDockViewModel {
             !preferencesStore.preferences.onboardingDismissed
         reloadOutputControls()
         alertVolume = runtime.backend.alertVolume()
+        updateAudioUsage()
     }
 
     public var backend: AudioBackend { runtime.backend }
@@ -138,27 +205,25 @@ public final class AuralDockViewModel {
     }
 
     public var isInCallContext: Bool {
-        if snapshot.meetingMode { return true }
-        let processes = snapshot.processes ?? []
-        return processes.contains { process in
-            process.isPlaying && AudioAppCatalog.categorize(
-                bundleID: process.bundleID,
-                extraMeetingIDs: preferences.extraMeetingBundleIDs
-            ) == .meeting
-        }
+        snapshot.meetingMode || snapshot.meetingDetection.appliesMix
     }
 
     public var activeMeetingAppLabel: String? {
-        let processes = snapshot.processes ?? []
-        if let meeting = processes.first(where: {
-            $0.isPlaying && AudioAppCatalog.categorize(
-                bundleID: $0.bundleID,
-                extraMeetingIDs: preferences.extraMeetingBundleIDs
-            ) == .meeting
-        }) {
-            return AudioAppCatalog.displayName(for: meeting.bundleID)
+        if let bundle = snapshot.meetingDetection.bundleIDs.sorted().first {
+            return AudioAppCatalog.displayName(for: bundle) + " · inferred"
         }
         return snapshot.meetingMode ? "Meeting Mix active" : nil
+    }
+
+    private static func meetingConfiguration(_ preferences: FrontendPreferences) -> MeetingDetectionConfiguration {
+        MeetingDetectionConfiguration(enabled: preferences.automaticMeetingDetection == true,
+                                      extraBundleIDs: preferences.extraMeetingBundleIDs,
+                                      ignoredBundleIDs: preferences.ignoredBundleIDs)
+    }
+
+    public func resumeAutomaticMeetingDetection() {
+        backend.resumeAutomaticMeetingDetection()
+        refreshNow()
     }
 
     public var needsOnboarding: Bool {
@@ -274,6 +339,8 @@ public final class AuralDockViewModel {
     public func shutdown() throws {
         do {
             try runtime.shutdown()
+            audioUsage.flush()
+            audioUsage.disconnect()
             stopObserving()
         } catch {
             lastError = DiagnosticsCopy.message(for: error)
@@ -289,7 +356,19 @@ public final class AuralDockViewModel {
     }
 
     private func applySnapshot(_ next: BackendSnapshot) {
+        let completed = next.sleepTimers.filter { key, status in
+            status.phase == .held && snapshot.sleepTimers[key]?.phase != .held
+        }
         snapshot = next
+        if !completed.isEmpty {
+            showToast(title: "Audio sleep timer ended",
+                      detail: "Managed app mute requested. Cancel the timer hold to restore its current volume.")
+        }
+        recordingStatus = backend.recordingStatus
+        microphoneNoiseStatus = backend.microphoneNoiseStatus
+        updateMicrophoneActivityWarnings()
+        updateListeningHistory(next)
+        updateAudioUsage()
         preflight = next.preflight
         incidents = backend.store.incidents(at: clock()).reversed()
         if let selected = selectedControlOutputUID,
@@ -307,6 +386,73 @@ public final class AuralDockViewModel {
     }
 
     // MARK: - Device Selection & Hardware Controls
+
+    public private(set) var microphoneNoiseStatus: MicrophoneNoiseStatus?
+    public private(set) var isStartingMicrophoneNoise = false
+    public private(set) var microphoneNoiseStrength = 0.65
+
+    public func startMicrophoneNoise(source: String, destination: String, strength: Double) async {
+        guard !isStartingMicrophoneNoise, !isRunningMicTest, !isRunningToneTest else { return }
+        isStartingMicrophoneNoise = true
+        lastError = nil
+        defer { isStartingMicrophoneNoise = false; refreshNow() }
+        do {
+            try await backend.startMicrophoneNoise(source: source, destination: destination, strength: strength)
+            microphoneNoiseStrength = strength
+        }
+        catch { lastError = DiagnosticsCopy.message(for: error) }
+    }
+
+    public func stopMicrophoneNoise() {
+        runAction { try backend.stopMicrophoneNoise() }
+        refreshNow()
+    }
+
+    public func setMicrophoneNoiseStrength(_ value: Double) {
+        runAction {
+            try backend.setMicrophoneNoiseStrength(value)
+            microphoneNoiseStrength = value
+        }
+    }
+
+    public private(set) var recordingStatus: PlaybackRecordingStatus?
+    public func startPlaybackRecording(for bundleID: String) {
+        runAction {
+            try backend.startRecording(for: bundleID)
+            recordingStatus = backend.recordingStatus
+        }
+    }
+    public func stopPlaybackRecording() {
+        backend.stopRecording()
+        recordingStatus = backend.recordingStatus
+    }
+    public func deletePlaybackRecording(_ url: URL) {
+        runAction {
+            try backend.deleteRecording(url)
+            recordingStatus = backend.recordingStatus
+        }
+    }
+
+    public private(set) var microphoneMuteReport: MicrophoneMuteReport?
+
+    public func setMicrophoneMute(_ muted: Bool, on uid: String) {
+        runAction {
+            try backend.setMicrophoneMute(muted, on: uid)
+            refreshNow()
+            showHUD(symbol: muted ? "mic.slash.fill" : "mic.fill", title: muted ? "Microphone muted" : "Microphone unmuted")
+        }
+    }
+
+    public func muteAllConnectedMicrophones() {
+        microphoneMuteReport = nil
+        runAction {
+            let report = try backend.muteConnectedMicrophones()
+            microphoneMuteReport = report
+            refreshNow()
+            showToast(title: report.allVerified ? "Connected microphones muted" : "Microphone mute incomplete",
+                      detail: "\(report.muted.count) verified, \(report.unsupported.count) unsupported, \(report.failed.count) failed.")
+        }
+    }
 
     public func selectDefault(_ uid: String, for direction: Direction) {
         runAction {
@@ -560,7 +706,7 @@ public final class AuralDockViewModel {
         }
         isRunningMicTest = true
         lastError = nil
-        defer { isRunningMicTest = false }
+        defer { isRunningMicTest = false; refreshNow() }
         do {
             let peak = try await backend.runMicrophoneTest(on: uid)
             micTestPeak = min(1, max(0, peak))
@@ -591,6 +737,49 @@ public final class AuralDockViewModel {
     }
 
     // MARK: - Profiles (Preview, Apply, Undo, Manage)
+
+    private var contextState = ContextProfileState()
+    public private(set) var suggestedContextProfileID: String?
+
+    public func evaluateContextProfiles(frontmostBundleID: String?) {
+        let rules = settings.contextProfileRules ?? []
+        let date = clock()
+        let playing = snapshot.processes.map { Set($0.filter(\.isPlaying).compactMap(\.bundleID)) }
+        let connected = snapshot.inventory.map { Set($0.devices.filter(\.isAlive).map(\.id)) }
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+        let minute = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+        guard snapshot.mode == .active, activePreview == nil, !isOnboardingPresented,
+              snapshot.inventory != nil else {
+            contextState.reset()
+            suggestedContextProfileID = nil
+            return
+        }
+        let observation = ContextProfileObservation(playing: playing, foreground: frontmostBundleID,
+                                                    connected: connected, localMinute: minute)
+        let decision = contextState.evaluate(rules: rules, observation: observation,
+                                             activeProfileID: settings.activeProfileID, at: date)
+        suggestedContextProfileID = decision?.profileID
+        guard let decision, decision.automatic, backend.canAutomaticallyApplyContextProfile(decision.profileID) else { return }
+        // Mark consumed before refresh so an observation cannot recursively reapply.
+        contextState.consume(decision.id)
+        runAction {
+            try backend.applyContextProfile(decision.profileID, at: date)
+            suggestedContextProfileID = nil
+            canUndoProfile = true
+            refreshNow()
+            showToast(title: "Context profile switched", detail: "Audio route unchanged.", allowsProfileUndo: true)
+        }
+    }
+
+    public func setContextProfileRules(_ rules: [ContextProfileRule]) {
+        guard rules.count <= 64, rules.allSatisfy(\.isValid) else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        contextState.reset()
+        suggestedContextProfileID = nil
+        mutateSettings { $0.contextProfileRules = rules }
+    }
 
     public func previewProfile(_ id: String) {
         runAction {
@@ -631,6 +820,20 @@ public final class AuralDockViewModel {
         }
     }
 
+    /// Import as inactive copies, using one validated settings transaction.
+    @discardableResult
+    public func importPresetArchive(_ archive: PresetArchive) -> Bool {
+        let success = runAction {
+            let next = try archive.appending(to: settings)
+            try backend.updateSettings(next)
+            canUndoProfile = false
+            activePreview = nil
+            refreshNow()
+        }
+        if success { showToast(title: "Presets imported", detail: "Saved as new copies. No preset was activated.") }
+        return success
+    }
+
     public func createProfile(name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -653,6 +856,7 @@ public final class AuralDockViewModel {
         }
         mutateSettings { next in
             next.profiles.removeAll { $0.id == id }
+            next.contextProfileRules?.removeAll { $0.profileID == id }
         }
     }
 
@@ -744,6 +948,165 @@ public final class AuralDockViewModel {
         }
     }
 
+    public func setAudioDuckingRules(_ rules: [AudioDuckingRule]) {
+        guard rules.count <= 64, Set(rules.map(\.id)).count == rules.count,
+              rules.allSatisfy(\.isValid) else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { $0.duckingRules = rules }
+    }
+
+    public private(set) var listeningHistory = ListeningHistory()
+    private var lastListeningWarning: Date?
+    private var listeningProfileID: String?
+
+    private func updateListeningHistory(_ next: BackendSnapshot) {
+        if listeningProfileID != next.profile.id {
+            listeningHistory.reset()
+            listeningProfileID = next.profile.id
+        }
+        let enabled = Set(next.profile.appMixes.filter { $0.value.listeningLimit?.enabled == true }.map(\.key))
+        listeningHistory.retain(enabled)
+        guard next.mode != .bypassed else { listeningHistory.disconnect(); return }
+        for bundle in enabled.sorted() {
+            let sample = backend.managedListeningMeter(for: bundle)
+            if listeningHistory.observe(sample, for: bundle) {
+                let now = clock()
+                if lastListeningWarning.map({ now.timeIntervalSince($0) >= 60 || now < $0 }) ?? true {
+                    lastListeningWarning = now
+                    showToast(title: "Digital audio ceiling engaged", detail: "Managed playback was attenuated. This does not measure acoustic exposure.")
+                }
+            }
+        }
+    }
+
+    public func resetListeningHistory() {
+        listeningHistory.reset()
+        lastListeningWarning = nil
+        refreshNow()
+    }
+
+    public func startSleepTimer(for bundleID: String, configuration: AudioSleepTimerConfiguration) {
+        runAction {
+            try backend.startSleepTimer(for: bundleID, configuration: configuration)
+            refreshNow()
+        }
+    }
+
+    public func cancelSleepTimer(for bundleID: String) {
+        backend.cancelSleepTimer(for: bundleID)
+        refreshNow()
+    }
+
+    public func setAudioUnitChain(_ chain: AudioUnitChain, for bundleID: String) {
+        guard !bundleID.isEmpty, chain.isValid else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.audioUnitChain = chain
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
+    public func setAudioDelay(_ delay: AudioDelay, for bundleID: String) {
+        guard !bundleID.isEmpty, delay.isValid else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.audioDelay = delay
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
+    public func setListeningLimit(_ limit: ListeningLimit, for bundleID: String) {
+        guard !bundleID.isEmpty, limit.isValid else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.listeningLimit = limit
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
+    public func setMonoAudio(_ mono: MonoAudio, for bundleID: String) {
+        guard !bundleID.isEmpty, mono.isValid else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.monoAudio = mono
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
+    public func setStereoBalance(_ balance: StereoBalance, for bundleID: String) {
+        guard !bundleID.isEmpty, balance.isValid else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.stereoBalance = balance
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
+    public func setBassEnhancement(_ bass: BassEnhancement, for bundleID: String) {
+        guard !bundleID.isEmpty, bass.isValid else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.bassEnhancement = bass
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
+    public func setSpatialSimulation(_ spatial: SpatialSimulation, for bundleID: String) {
+        guard !bundleID.isEmpty, spatial.isValid else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.spatial = spatial
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
+    public func setVolumeNormalization(_ normalization: VolumeNormalization, for bundleID: String) {
+        guard !bundleID.isEmpty, normalization.isValid else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.normalization = normalization
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
+    public func setVoiceClarity(_ clarity: VoiceClarity, for bundleID: String) {
+        guard !bundleID.isEmpty, clarity.isValid else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.voiceClarity = clarity
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
     public func setAppLoudnessCompensation(_ enabled: Bool, for bundleID: String) {
         mutateActiveProfile { profile in
             var mix = profile.appMixes[bundleID] ?? AppMix()
@@ -765,6 +1128,14 @@ public final class AuralDockViewModel {
             var mix = profile.appMixes[bundleID] ?? AppMix()
             mix.outputUID = (outputUID?.isEmpty == false) ? outputUID : nil
             mix.additionalOutputUIDs?.removeAll { $0 == outputUID }
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
+    public func setExperimentalMixedRates(_ enabled: Bool, for bundleID: String) {
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.experimentalMixedRates = enabled ? true : nil
             profile.appMixes[bundleID] = mix
         }
     }
@@ -852,6 +1223,7 @@ public final class AuralDockViewModel {
                     prefs.ignoredBundleIDs.insert(bundleID)
                 }
             }
+            backend.configureMeetingDetection(Self.meetingConfiguration(preferencesStore.preferences))
             refreshNow()
         }
     }
@@ -881,8 +1253,18 @@ public final class AuralDockViewModel {
         runAction {
             guard let text = String(data: data, encoding: .utf8) else { throw BackendError.invalidSettings }
             let correction = try HeadphoneCorrection.parseParametricEQ(text)
-            setEqualizer(correction, for: outputUID, bundleID: bundleID)
+            applyHeadphoneCorrection(correction, for: outputUID, bundleID: bundleID)
         }
+    }
+
+    public func applyHeadphoneCorrection(_ correction: Equalizer, for outputUID: String, bundleID: String? = nil) {
+        guard correction.isValid, correction.correction != nil else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        var current = equalizer(for: outputUID, bundleID: bundleID)
+        current.applyCorrectionLayer(correction)
+        setEqualizer(current, for: outputUID, bundleID: bundleID)
     }
 
     public func saveEqualizer(_ equalizer: Equalizer, named name: String) {
@@ -1002,8 +1384,28 @@ public final class AuralDockViewModel {
 
     public func updatePreferences(_ transform: (inout FrontendPreferences) -> Void) {
         runAction {
+            let before = Self.meetingConfiguration(preferencesStore.preferences)
             try preferencesStore.update(transform)
+            let after = Self.meetingConfiguration(preferencesStore.preferences)
+            updateAudioUsage()
+            if before != after {
+                backend.configureMeetingDetection(after)
+                refreshNow()
+            }
         }
+    }
+
+    private func updateAudioUsage() {
+        audioUsage.configure(enabled: preferences.audioUsageEnabled == true,
+                             retentionDays: preferences.audioUsageRetentionDays ?? 30, at: clock())
+        guard preferences.audioUsageEnabled == true else { return }
+        let observation = AudioUsageObservation(snapshot: snapshot,
+            ignored: preferences.ignoredBundleIDs, hidden: preferences.hiddenDevices ?? [])
+        audioUsage.observe(observation, at: clock(), monotonic: .now)
+    }
+
+    public func resetAudioUsage() {
+        audioUsage.reset()
     }
 
     public func clearError() {

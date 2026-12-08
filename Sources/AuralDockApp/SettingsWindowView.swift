@@ -74,6 +74,7 @@ struct SettingsWindowView: View {
 
     private var generalSection: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
+            ApplicationUpdatesCard(viewModel: viewModel)
             AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
                     Picker("Theme", selection: Binding(
@@ -168,6 +169,7 @@ struct SettingsWindowView: View {
 
     private var devicesSection: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
+            VirtualDevicesCard(viewModel: viewModel)
             AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingM) {
                     Text("Active Profile Routing Policy (\(viewModel.snapshot.profile.name))")
@@ -309,6 +311,7 @@ struct SettingsWindowView: View {
 
     private var profilesSection: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
+            PresetTransferCard(viewModel: viewModel)
             AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
                     Text("Configured Profiles")
@@ -410,6 +413,10 @@ struct SettingsWindowView: View {
 
     private var effectsSection: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
+            MicrophoneNoiseControls(viewModel: viewModel)
+            VoiceClaritySettings(viewModel: viewModel)
+            PresetTransferCard(viewModel: viewModel, equalizersOnly: true)
+            ListeningHistoryCard(viewModel: viewModel)
             if !viewModel.outputDevices.isEmpty {
                 Picker("Output Device", selection: $selectedEQOutputUID) {
                     ForEach(viewModel.outputDevices) { device in
@@ -423,7 +430,7 @@ struct SettingsWindowView: View {
                 }
             } else {
                 AuralSurfaceCard {
-                    Text("Connect an output device to configure its 10-band equalizer.")
+                    Text("Connect an output device to configure its graphic or 31-band parametric equalizer.")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
@@ -434,6 +441,12 @@ struct SettingsWindowView: View {
     private var automationSection: some View {
         let conflicts = viewModel.preferences.shortcutConflicts()
         return VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
+            ContextProfileSettings(viewModel: viewModel)
+            AudioDuckingSettings(viewModel: viewModel)
+            AudioSleepTimerSettings(viewModel: viewModel)
+            AutomaticMeetingSettings(viewModel: viewModel)
+            RaycastIntegrationCard(viewModel: viewModel)
+            MCPIntegrationCard(viewModel: viewModel)
             AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
                     Toggle("Allow Audio Control Links", isOn: Binding(
@@ -548,6 +561,28 @@ struct SettingsWindowView: View {
                     set: { enabled in viewModel.updatePreferences { $0.notchEnabled = enabled } }
                 ))
 
+                Toggle("Show AirPods battery readings", isOn: Binding(
+                    get: { viewModel.preferences.airPodsBatteryEnabled == true },
+                    set: { enabled in viewModel.updatePreferences { $0.airPodsBatteryEnabled = enabled } }
+                ))
+                Text("Connected-device battery readings are refreshed locally. Detailed levels and charging state may be unavailable.")
+                    .font(.caption).foregroundStyle(.secondary)
+
+                Toggle("Show Music and Spotify playback controls", isOn: Binding(
+                    get: { viewModel.preferences.smartNotchMediaEnabled == true },
+                    set: { enabled in viewModel.updatePreferences { $0.smartNotchMediaEnabled = enabled } }
+                ))
+                .disabled(!viewModel.preferences.notchEnabled)
+                Text("Optional: macOS may ask for Automation permission. Only running supported players are queried; no audio is captured for media controls.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Download Spotify cover artwork", isOn: Binding(
+                    get: { viewModel.preferences.smartNotchOnlineArtwork == true },
+                    set: { enabled in viewModel.updatePreferences { $0.smartNotchOnlineArtwork = enabled } }
+                ))
+                .disabled(!viewModel.preferences.notchEnabled || viewModel.preferences.smartNotchMediaEnabled != true)
+                Text("Music artwork is read locally. Spotify cover downloads contact its image CDN and are off by default.")
+                    .font(.caption).foregroundStyle(.secondary)
+
                 Toggle("Expand notch panel on hover (with debounce)", isOn: Binding(
                     get: { viewModel.preferences.notchHoverToExpand },
                     set: { enabled in viewModel.updatePreferences { $0.notchHoverToExpand = enabled } }
@@ -575,6 +610,8 @@ struct SettingsWindowView: View {
 
     private var diagnosticsSection: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
+            EngineHealthCard(viewModel: viewModel)
+            AudioConflictCard(viewModel: viewModel)
             AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingM) {
                     Stepper(
@@ -628,15 +665,20 @@ struct SettingsWindowView: View {
 
     private var privacySection: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
+            MicrophoneActivityCard(viewModel: viewModel)
+            AudioUsageStatisticsCard(viewModel: viewModel)
+            AuralSurfaceCard {
+                RecordingLibraryControls(viewModel: viewModel)
+            }
             AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingM) {
                     Text("Local-First Privacy Guarantees")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("• No microphone or system audio is ever recorded, saved to disk, or transmitted.")
+                    Text("• Microphone samples are never saved. Application playback is saved locally only when you explicitly start recording; no audio is uploaded.")
                         .font(.system(size: 12))
                     Text("• Incident logs store only timestamps, reason codes, outcomes, and transport categories.")
                         .font(.system(size: 12))
-                    Text("• Microphone permission is used solely when you click Test Mic.")
+                    Text("• Microphone access requires an explicit test or noise suppression start. Processed input is forwarded only to your chosen virtual device; receiving apps may record or transmit it.")
                         .font(.system(size: 12))
                     if viewModel.mixerAvailable {
                         Text("• Audio Capture permission applies when you enable mixing for an app.")

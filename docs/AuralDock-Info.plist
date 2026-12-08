@@ -22,8 +22,10 @@
     <string>14.2</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>With your permission, AuralDock reads the current track and controls playback in Music or Spotify. This is optional.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>AuralDock measures transient input levels only when you run an explicit microphone test. No audio is recorded or saved.</string>
+    <string>AuralDock uses microphone input only for an explicit microphone test or a user-started noise suppression session. Microphone samples are processed in memory and are not saved by AuralDock.</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>AuralDock captures selected app audio solely to apply per-app volume, equalizer, and routing locally on your Mac.</string>
     <key>NSCameraUsageDescription</key>

@@ -12,6 +12,11 @@ struct DevicesTabView: View {
 
     var body: some View {
         VStack(spacing: AuralTokens.spacingM) {
+            MicrophoneMuteCard(viewModel: viewModel)
+            MicrophoneActivityCard(viewModel: viewModel)
+            VirtualDevicesCard(viewModel: viewModel)
+            MicrophoneNoiseControls(viewModel: viewModel)
+            AirPodsBatteryCard(viewModel: viewModel)
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
@@ -455,13 +460,13 @@ struct EqualizerCardView: View {
     var body: some View {
         let eq = viewModel.equalizer(for: outputUID, bundleID: bundleID)
         let gains = eq.graphicGains
-        let activePreset = EQPreset.matchingPreset(for: eq)
+        let activePreset = eq.parametricEnabled == true ? nil : EQPreset.matchingPreset(for: eq)
 
         AuralSurfaceCard {
             VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
                 HStack {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(bundleID == nil ? "10-Band Output EQ" : "10-Band App EQ")
+                        Text(eq.parametricEnabled == true ? (bundleID == nil ? "31-Band Output EQ" : "31-Band App EQ") : (bundleID == nil ? "10-Band Output EQ" : "10-Band App EQ"))
                             .font(.system(size: 12, weight: .semibold))
                         Text(deviceName)
                             .font(.system(size: 10))
@@ -469,12 +474,16 @@ struct EqualizerCardView: View {
                             .lineLimit(1)
                     }
                     Spacer()
-                    Menu(activePreset?.name ?? "Custom") {
+                    Menu(eq.parametricEnabled == true ? "Parametric" : activePreset?.name ?? "Custom") {
                         ForEach(EQPreset.categories, id: \.self) { category in
                             Menu(category) {
                                 ForEach(EQPreset.builtIn.filter { $0.category == category }) { preset in
                                     Button(preset.name) {
-                                        viewModel.setEqualizer(preset.equalizer, for: outputUID, bundleID: bundleID)
+                                        var next = eq
+                                        next.bandGains = preset.equalizer.bandGains
+                                        next.bypassed = preset.equalizer.bypassed
+                                        next.parametricEnabled = false
+                                        viewModel.setEqualizer(next, for: outputUID, bundleID: bundleID)
                                     }
                                 }
                             }
@@ -516,6 +525,8 @@ struct EqualizerCardView: View {
                     .controlSize(.small)
                 }
 
+                ParametricEQControls(viewModel: viewModel, outputUID: outputUID, bundleID: bundleID)
+                if eq.parametricEnabled != true {
                 VStack(spacing: 6) {
                     ForEach(gains.indices, id: \.self) { index in
                         let gain = gains[index]
@@ -549,6 +560,7 @@ struct EqualizerCardView: View {
                                 .frame(width: 48, alignment: .trailing)
                         }
                     }
+                }
                 }
                 if let importError { Text(importError).font(.footnote).foregroundStyle(.red) }
                 if let bundleID {
@@ -584,7 +596,7 @@ struct EqualizerCardView: View {
         }
         .sheet(isPresented: $browsingProfiles) {
             AutoEQBrowser { correction in
-                viewModel.setEqualizer(correction, for: outputUID, bundleID: bundleID)
+                viewModel.applyHeadphoneCorrection(correction, for: outputUID, bundleID: bundleID)
             }
         }
     }
@@ -885,6 +897,24 @@ struct MixerTabView: View {
                         }
                     }
 
+                    if !(row.mix.additionalOutputUIDs ?? []).isEmpty {
+                        Toggle("Experimental mixed-rate routing", isOn: Binding(
+                            get: { row.mix.experimentalMixedRates == true },
+                            set: { viewModel.setExperimentalMixedRates($0, for: bundleID) }
+                        )).font(.caption)
+                        Text("Uses Core Audio aggregate-device synchronization if the OS negotiates one common callback format. Hardware rates may change during aggregate negotiation. Unsupported routes are stopped or rejected. Actual output alignment is not guaranteed.")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                    VoiceClarityControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
+                    NormalizationControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
+                    SpatialSimulationControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
+                    BassEnhancementControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
+                    StereoBalanceControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
+                    MonoAudioControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
+                    ListeningLimitControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
+                    AudioSleepTimerControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
+                    AudioDelayControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
+                    PlaybackRecordingControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
                     if row.category != .meeting {
                         HStack {
                             Text("Meeting cap")

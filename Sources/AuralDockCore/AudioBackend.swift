@@ -12,6 +12,10 @@ public struct BackendSnapshot: Sendable {
     public let lastVerifiedAt: Date?
     public let issues: [Incident.Code]
     public let storageNeedsAttention: Bool
+    public var sleepTimers: [String: AudioSleepTimerStatus] = [:]
+    public var meetingDetection: MeetingDetectionStatus = .off
+    public var observedManagedOutputs: [String: [String]] = [:]
+    public var engineHealth: [String: EngineHealthSample] = [:]
 }
 
 public enum BackendMode: Equatable, Sendable {
@@ -56,6 +60,9 @@ public final class AudioBackend {
     private let hardware: any AudioHardware
     private let mixer: (any AudioMixer)?
     private var armedApps: Set<String> = []
+    private var sleepTimerBook = AudioSleepTimerBook()
+    private let sleepClock: () -> ContinuousClock.Instant
+    private var failedHealth: [String: EngineHealthSample] = [:]
     private var failedApps: Set<String> = []
     private var managedOutputs: [String: [String]] = [:]
     private var restoreOutputUID: String?
@@ -72,18 +79,134 @@ public final class AudioBackend {
     private var cancelTest: (() -> Void)?
     private(set) public var mode: BackendMode = .active
     private(set) public var meetingMode = false
+    private var meetingConfiguration = MeetingDetectionConfiguration()
+    private var meetingDetector = MeetingDetector()
+    private var meetingOverride: Bool?
+    private var meetingDetectionStatus: MeetingDetectionStatus = .off
 
-    public init(hardware: any AudioHardware, store: LocalStore, mixer: (any AudioMixer)? = nil) {
+    public init(hardware: any AudioHardware, store: LocalStore, mixer: (any AudioMixer)? = nil,
+                sleepClock: @escaping () -> ContinuousClock.Instant = { .now }) {
         self.hardware = hardware
         self.store = store
         self.mixer = mixer
+        self.sleepClock = sleepClock
     }
 
     public var mixerAvailable: Bool { mixer != nil }
+
+    /// Timer ownership is per app, not per profile. It never edits saved gain or mute.
+    public func startSleepTimer(for bundleID: String, configuration: AudioSleepTimerConfiguration) throws {
+        guard mode != .bypassed, armedApps.contains(bundleID),
+              !failedApps.contains(bundleID), mixer?.health(bundleID) == .rendering else {
+            throw BackendError.mixerDisabled
+        }
+        if case .paused = mode { throw BackendError.unsupported }
+        guard configuration.isValid, !sleepTimerBook.contains(bundleID) else { throw BackendError.invalidSettings }
+        try sleepTimerBook.start(for: bundleID, configuration: configuration, at: sleepClock())
+    }
+
+    public func cancelSleepTimer(for bundleID: String) {
+        sleepTimerBook.cancel(for: bundleID)
+    }
+    public var recordingStatus: PlaybackRecordingStatus? { mixer?.recordingStatus }
+    public var microphoneNoiseStatus: MicrophoneNoiseStatus? { hardware.microphoneNoiseStatus }
+
+    public func startMicrophoneNoise(source: String, destination: String, strength: Double) async throws {
+        guard mode != .bypassed, (0...1).contains(strength) else { throw BackendError.unsupported }
+        if case .paused = mode { throw BackendError.unsupported }
+        guard hardware.microphoneNoiseStatus?.capturesAudio != true else { throw BackendError.testInProgress }
+        let inventory = try hardware.inventory()
+        guard let input = inventory.endpoint(source, for: .input),
+              let output = inventory.endpoint(destination, for: .output),
+              MicrophoneNoisePolicy.allows(source: input, destination: output, routes: inventory.routes),
+              !managedOutputs.values.contains(where: { $0.contains(destination) }) else {
+            throw BackendError.privacyApprovalRequired
+        }
+        try await runTest {
+            try await self.hardware.startMicrophoneNoise(source: source, destination: destination, strength: strength)
+        }
+    }
+
+    public func stopMicrophoneNoise() throws {
+        cancelTest?()
+        try hardware.stopMicrophoneNoise()
+    }
+
+    public func setMicrophoneNoiseStrength(_ value: Double) throws {
+        guard (0...1).contains(value) else { throw BackendError.invalidSettings }
+        try hardware.setMicrophoneNoiseStrength(value)
+    }
+
+    public func startRecording(for bundleID: String) throws {
+        if case .paused = mode { throw BackendError.unsupported }
+        guard mode != .bypassed, armedApps.contains(bundleID),
+              !failedApps.contains(bundleID), let mixer,
+              mixer.health(bundleID) == .rendering else { throw BackendError.mixerDisabled }
+        try mixer.startRecording(bundleID)
+    }
+
+    public func stopRecording() { mixer?.stopRecording() }
+    public func deleteRecording(_ url: URL) throws {
+        guard let mixer else { throw BackendError.mixerDisabled }
+        try mixer.deleteRecording(url)
+    }
+
+    /// Read only existing managed taps; never arm audio capture for the notch.
+    public func managedListeningMeter(for bundleID: String) -> ListeningMeterSample? {
+        guard mode != .bypassed, profile.appMixes[bundleID]?.listeningLimit?.enabled == true,
+              !failedApps.contains(bundleID), mixer?.health(bundleID) == .rendering else { return nil }
+        return mixer?.listeningMeter(bundleID)
+    }
+
+    public func managedPlaybackPeak(for bundleID: String) -> Double? {
+        guard mode != .bypassed, !failedApps.contains(bundleID),
+              mixer?.health(bundleID) == .rendering,
+              let peak = mixer?.playbackPeak(bundleID), peak.isFinite else { return nil }
+        return min(1, max(0, peak))
+    }
+
+    public func observedInputMute(on uid: String) -> Bool? {
+        hardware.inputIsMuted(uid)
+    }
+    public func microphoneControls(on uid: String) -> MicrophoneControls {
+        MicrophoneControls(muted: hardware.inputIsMuted(uid), canSetMute: hardware.canSetInputMute(uid))
+    }
+
+    public func setMicrophoneMute(_ muted: Bool, on uid: String) throws {
+        let inventory = try hardware.inventory()
+        guard inventory.endpoint(uid, for: .input) != nil else { throw BackendError.deviceUnavailable }
+        guard hardware.canSetInputMute(uid) else { throw BackendError.unsupported }
+        if muted { try? stopMicrophoneNoise() }
+        try hardware.setInputMute(muted, on: uid)
+        guard hardware.inputIsMuted(uid) == muted else { throw BackendError.verificationFailed }
+        if inventory.routes.input == uid {
+            previousInputWasMuted = muted
+            if muted, mode != .bypassed { mode = .manualHold }
+        }
+    }
+
+    /// One-way privacy action; never unmute another endpoint implicitly.
+    public func muteConnectedMicrophones() throws -> MicrophoneMuteReport {
+        // Disable forwarding before attempting any individual hardware mute.
+        try? stopMicrophoneNoise()
+        let inputs = try hardware.inventory().devices.filter { $0.supports(.input) }
+        var report = MicrophoneMuteReport()
+        for device in inputs {
+            if hardware.inputIsMuted(device.id) == true { report.muted.append(device.id); continue }
+            guard hardware.canSetInputMute(device.id) else { report.unsupported.append(device.id); continue }
+            do {
+                try setMicrophoneMute(true, on: device.id)
+                report.muted.append(device.id)
+            } catch { report.failed.append(device.id) }
+        }
+        return report
+    }
+
     public var profile: Profile { store.settings.activeProfile ?? Profile.templates[0] }
 
     @discardableResult
     public func refresh(at date: Date = .now) -> BackendSnapshot {
+        hardware.pollMicrophoneNoise()
         if case let .paused(until) = mode, date >= until { mode = .active }
         do { try store.prune(at: date) } catch { storageNeedsAttention = true }
         if cleanupPending {
@@ -92,6 +215,7 @@ public final class AudioBackend {
         }
 
         guard var current = try? hardware.inventory() else {
+            evaluateMeetingDetection(nil)
             for bundleID in armedApps { mixer?.suspend(bundleID) }
             return snapshot(nil, processes: nil, issues: [])
         }
@@ -145,12 +269,15 @@ public final class AudioBackend {
             lastVerifiedAt = date
         }
         let processes = try? hardware.processes()
+        evaluateMeetingDetection(processes)
         reconcileMixer(in: current, processes: processes, at: date)
         if !failedApps.isEmpty { issues.append(.tapError) }
         return snapshot(current, processes: processes, issues: issues, preflight: readiness)
     }
 
     public func selectDefault(_ uid: String, for direction: Direction) throws {
+        if direction == .output, hardware.microphoneNoiseStatus?.destinationUID == uid,
+           hardware.microphoneNoiseStatus?.capturesAudio == true { try stopMicrophoneNoise() }
         let before = try hardware.inventory()
         try writeRoute(uid, for: direction, expected: before.routes[direction])
         pending.removeValue(forKey: direction)
@@ -174,14 +301,24 @@ public final class AudioBackend {
     }
 
     public func pause(until date: Date) {
-        if mode != .bypassed { mode = .paused(until: date) }
+        if mode != .bypassed { try? stopMicrophoneNoise(); mixer?.stopRecording(); mode = .paused(until: date) }
     }
 
+    private var duckingState = AudioDuckingState()
+
     public func emergencyBypass() throws {
+        duckingState.reset()
+        sleepTimerBook.reset()
+        meetingDetector.reset()
+        meetingOverride = nil
+        meetingMode = false
+        meetingDetectionStatus = .off
         mode = .bypassed
         cancelTest?()
+        let micStop = Result { try hardware.stopMicrophoneNoise() }
         armedApps.removeAll()
         failedApps.removeAll()
+        failedHealth.removeAll()
         managedOutputs.removeAll()
         restoreOutputUID = nil
         pending.removeAll()
@@ -193,6 +330,7 @@ public final class AudioBackend {
         cleanupPending = true
         try mixer?.releaseAll()
         cleanupPending = false
+        try micStop.get()
     }
 
     public func exitBypass() throws {
@@ -201,7 +339,65 @@ public final class AudioBackend {
         mode = .manualHold
     }
 
-    public func setMeetingMode(_ enabled: Bool) { meetingMode = enabled }
+    /// Explicit manual toggles take precedence over automation until the user
+    /// chooses Resume Automatic or changes the automatic detection setting.
+    public func setMeetingMode(_ enabled: Bool) {
+        guard mode != .bypassed else { return }
+        meetingOverride = enabled
+        meetingMode = enabled
+        meetingDetector.reset()
+        meetingDetectionStatus = .manual(enabled)
+    }
+
+    public func configureMeetingDetection(_ configuration: MeetingDetectionConfiguration) {
+        guard configuration != meetingConfiguration else { return }
+        let wasEnabled = meetingConfiguration.enabled
+        meetingConfiguration = configuration
+        meetingDetector.reset()
+        if wasEnabled != configuration.enabled {
+            meetingOverride = nil
+        }
+        meetingMode = meetingOverride ?? false
+        meetingDetectionStatus = meetingOverride.map(MeetingDetectionStatus.manual) ?? (configuration.enabled ? .waiting : .off)
+    }
+
+    public func resumeAutomaticMeetingDetection() {
+        guard meetingConfiguration.enabled, mode != .bypassed else { return }
+        meetingOverride = nil
+        meetingDetector.reset()
+        meetingMode = false
+        meetingDetectionStatus = .waiting
+    }
+
+    private func evaluateMeetingDetection(_ processes: [AudioProcess]?) {
+        guard mode != .bypassed else {
+            meetingDetector.reset()
+            meetingDetectionStatus = .off
+            meetingMode = false
+            return
+        }
+        if let manual = meetingOverride {
+            meetingMode = manual
+            meetingDetectionStatus = .manual(manual)
+            return
+        }
+        guard meetingConfiguration.enabled, mixerAvailable else {
+            meetingDetector.reset()
+            meetingMode = false
+            meetingDetectionStatus = .off
+            return
+        }
+        if case .paused = mode {
+            // Guard pause intentionally freezes mixer changes. Restart evidence
+            // on resume rather than counting observations during the pause.
+            meetingDetector.reset()
+            meetingDetectionStatus = .suspended
+            return
+        }
+        let status = meetingDetector.evaluate(processes, configuration: meetingConfiguration, at: sleepClock())
+        meetingDetectionStatus = status
+        meetingMode = status.appliesMix
+    }
 
     public func updateSettings(_ settings: Settings) throws {
         guard settings.activeProfileID == store.settings.activeProfileID else {
@@ -209,6 +405,7 @@ public final class AudioBackend {
         }
         let previous = profile
         try store.update(settings)
+        if previous.duckingRules != profile.duckingRules { duckingState.reset() }
         if previous.inputUID != profile.inputUID || previous.guardInput != profile.guardInput ||
             previous.inputFallbacks != profile.inputFallbacks {
             pending.removeValue(forKey: .input)
@@ -219,6 +416,26 @@ public final class AudioBackend {
         }
         preview = nil
         undo = nil
+    }
+
+    /// Automatic switches never change routes or route policy. Changes with a
+    /// privacy or routing consequence require the normal user-confirmed preview.
+    public func canAutomaticallyApplyContextProfile(_ id: String) -> Bool {
+        guard mode == .active, let target = store.settings.profiles.first(where: { $0.id == id }),
+              let inventory = try? hardware.inventory(),
+              target.inputUID == nil || target.inputUID == inventory.routes.input,
+              target.outputUID == nil || target.outputUID == inventory.routes.output else { return false }
+        return ContextProfilePolicy.routePolicyMatches(profile, target)
+    }
+
+    public func applyContextProfile(_ id: String, at date: Date = .now) throws {
+        guard canAutomaticallyApplyContextProfile(id) else { throw BackendError.privacyApprovalRequired }
+        let candidate = try previewProfile(id, at: date)
+        guard candidate.changes.isEmpty, candidate.unavailableDirections.isEmpty else {
+            preview = nil
+            throw BackendError.privacyApprovalRequired
+        }
+        try applyProfile(candidate.id, at: date)
     }
 
     public func previewProfile(_ id: String, at date: Date = .now) throws -> ProfilePreview {
@@ -249,6 +466,10 @@ public final class AudioBackend {
         }
         self.preview = nil
         guard preview.preview.unavailableDirections.isEmpty else { throw BackendError.deviceUnavailable }
+        if let mic = hardware.microphoneNoiseStatus, mic.capturesAudio,
+           preview.preview.changes.contains(where: { $0.direction == .output && $0.toUID == mic.destinationUID }) {
+            try stopMicrophoneNoise()
+        }
         var settings = store.settings
         settings.activeProfileID = preview.preview.profile.id
         let previousSettings = store.settings
@@ -286,6 +507,7 @@ public final class AudioBackend {
     public func preflight() -> Preflight { preflight(in: try? hardware.inventory()) }
 
     public func runMicrophoneTest(on uid: String) async throws -> Double {
+        guard hardware.microphoneNoiseStatus?.capturesAudio != true else { throw BackendError.testInProgress }
         guard mode != .bypassed else { throw BackendError.unsupported }
         return try await runTest {
             do { return try await self.hardware.testMicrophone(uid) }
@@ -315,6 +537,25 @@ public final class AudioBackend {
                                   canSetMute: true, usesManagedVolume: true)
         }
         return try hardwareControls.get()
+    }
+
+    /// Read-only troubleshooting scan. Unlike refresh(), this never reconciles
+    /// mixer sessions, changes routes, or writes hardware or profile settings.
+    public func scanAudioConflicts(runningApps: [ConflictProcess], selfPID: Int32) -> AudioConflictReport {
+        let inventory = try? hardware.inventory()
+        let processes = try? hardware.processes()
+        let microphone = hardware.microphoneNoiseStatus
+        let targets = AudioConflictDetector.targets(inventory: inventory, profile: profile,
+            armed: armedApps, managed: managedOutputs,
+            microphoneSource: microphone?.capturesAudio == true ? microphone?.sourceUID : nil,
+            microphoneDestination: microphone?.capturesAudio == true ? microphone?.destinationUID : nil)
+        let observations = targets.prefix(32).map { target in
+            ConflictDeviceObservation(target: target,
+                ownerPID: hardware.exclusiveOwnerPID(target.uid, direction: target.direction))
+        }
+        return AudioConflictDetector.evaluate(inventory: inventory, processes: processes,
+            runningApps: runningApps, observations: Array(observations),
+            targetCount: targets.count, selfPID: selfPID, at: .now)
     }
 
     public func inspectDevice(_ uid: String, direction: Direction) throws -> DeviceInspection {
@@ -385,6 +626,8 @@ public final class AudioBackend {
         guard !bundleID.isEmpty else { throw BackendError.processUnavailable }
         armedApps.insert(bundleID)
         failedApps.remove(bundleID)
+        mixer?.clearEngineHealth(bundleID)
+        failedHealth.removeValue(forKey: bundleID)
     }
 
     public func disableMixing(for bundleID: String) throws {
@@ -394,7 +637,10 @@ public final class AudioBackend {
         try mixer?.release(bundleID)
         armedApps.remove(bundleID)
         failedApps.remove(bundleID)
+        mixer?.clearEngineHealth(bundleID)
+        failedHealth.removeValue(forKey: bundleID)
         managedOutputs.removeValue(forKey: bundleID)
+        sleepTimerBook.cancel(for: bundleID)
     }
 
     private func runTest<Value: Sendable>(_ operation: @escaping @MainActor () async throws -> Value) async throws -> Value {
@@ -522,7 +768,12 @@ public final class AudioBackend {
         let now = try hardware.inventory()
         guard now.routes[direction] == expected else { throw BackendError.staleObservation }
         guard now.endpoint(uid, for: direction) != nil else { throw BackendError.deviceUnavailable }
+        guard !VirtualDevicePolicy.isOwned(uid) else { throw BackendError.unsupported }
         if uid != expected {
+            if direction == .output, let mic = hardware.microphoneNoiseStatus,
+               mic.capturesAudio, mic.destinationUID == uid {
+                try stopMicrophoneNoise()
+            }
             try hardware.setDefault(uid, for: direction)
             didWrite()
         }
@@ -567,7 +818,19 @@ public final class AudioBackend {
     }
 
     private func reconcileMixer(in inventory: Inventory, processes: [AudioProcess]?, at date: Date) {
-        guard let mixer, mode != .bypassed else { return }
+        guard let mixer, mode != .bypassed else { duckingState.reset(); return }
+        let playing = processes.map { observations in
+            Set(observations.filter(\.isPlaying).compactMap(\.bundleID))
+        }
+        let caps: [String: Double]
+        if case .paused = mode {
+            duckingState.reset()
+            caps = [:]
+        } else {
+            caps = duckingState.evaluate(profileID: profile.id, rules: profile.duckingRules ?? [],
+                                         playing: playing, at: date)
+        }
+        let timerNow = sleepClock()
         var hardwareLevels: [String: Double] = [:]
         for bundle in armedApps.sorted() {
             guard !failedApps.contains(bundle) else {
@@ -588,22 +851,43 @@ public final class AudioBackend {
                 continue
             }
             let destinations = [uid] + extraOutputs
-            if case .paused = mode {
-                if managedOutputs[bundle] != destinations { mixer.suspend(bundle) }
+            let matching = processes.filter { $0.bundleID == bundle }
+            // Owned buses must be explicit destinations. The microphone bus is
+            // reserved for explicit forwarding, never general playback.
+            guard VirtualDevicePolicy.allowsPlayback(destinations: destinations,
+                explicitPrimary: mix.outputUID, defaultOutput: inventory.routes.output,
+                processes: matching) else {
+                mixer.suspend(bundle)
                 continue
             }
-            let matching = processes.filter { $0.bundleID == bundle }
+            if let mic = hardware.microphoneNoiseStatus, mic.capturesAudio, destinations.contains(mic.destinationUID) {
+                // Do not share the dedicated microphone bus with managed playback.
+                do { try stopMicrophoneNoise() }
+                catch {
+                    mixer.suspend(bundle)
+                    failedApps.insert(bundle)
+                    record(.tapError, .failed, .output, inventory, uid, at: date)
+                    continue
+                }
+            }
+            let timerFactor = sleepTimerBook.multiplier(for: bundle, at: timerNow)
+            if case .paused = mode {
+                // The guard pause freezes parameter edits, but a completed timer
+                // must not keep playing. Suspend the existing tap until resumed.
+                if managedOutputs[bundle] != destinations || timerFactor == 0 { mixer.suspend(bundle) }
+                continue
+            }
+            let outputLevel = profile.softwareMutedOutputs?.contains(uid) == true ? 0
+                : profile.softwareOutputLevels?[uid] ?? 1
+            let gain = mix.effectiveGain(ceiling: profile.managedGainCeiling,
+                                         meetingLevel: meetingMode ? profile.meetingLevels[bundle] : nil)
+                * outputLevel * (caps[bundle] ?? 1) * timerFactor
             do {
                 if matching.isEmpty {
                     try mixer.release(bundle)
                     managedOutputs.removeValue(forKey: bundle)
                     continue
                 }
-                let outputLevel = profile.softwareMutedOutputs?.contains(uid) == true ? 0
-                    : profile.softwareOutputLevels?[uid] ?? 1
-                let gain = mix.effectiveGain(ceiling: profile.managedGainCeiling,
-                                             meetingLevel: meetingMode ? profile.meetingLevels[bundle] : nil)
-                    * outputLevel
                 var equalizer = mix.equalizer ?? profile.equalizers[uid] ?? Equalizer()
                 if mix.loudnessCompensation == true {
                     let volume = hardwareLevels[uid] ?? ((try? hardware.outputControls(uid))?.volume ?? 1)
@@ -612,17 +896,22 @@ public final class AudioBackend {
                 }
                 try mixer.apply(MixerRequest(bundleID: bundle, processes: matching, outputUID: uid,
                                              additionalOutputUIDs: extraOutputs, gain: gain,
-                                             equalizer: equalizer))
+                                             equalizer: equalizer, voiceClarity: mix.voiceClarity ?? .off,
+                                             normalization: mix.normalization ?? .off, spatial: mix.spatial ?? .off,
+                                             bassEnhancement: mix.bassEnhancement ?? .off,
+                                             stereoBalance: mix.stereoBalance ?? .center, monoAudio: mix.monoAudio ?? .off,
+                                             listeningLimit: mix.listeningLimit ?? .off,
+                                             audioDelay: mix.audioDelay ?? .off,
+                                             experimentalMixedRates: mix.experimentalMixedRates == true))
                 if mixer.health(bundle) == .failed { throw BackendError.verificationFailed }
                 managedOutputs[bundle] = destinations
             } catch {
+                if let sample = mixer.engineHealth(bundle) { failedHealth[bundle] = sample }
                 mixer.suspend(bundle)
                 failedApps.insert(bundle)
-                // Fail open only when no mute was requested and the intended route is still the system route.
-                if !mix.muted, mix.gain > 0, profile.managedGainCeiling > 0,
-                   profile.softwareMutedOutputs?.contains(uid) != true,
-                   profile.softwareOutputLevels?[uid] != 0,
-                   !meetingMode || profile.meetingLevels[bundle] != 0,
+                // Releasing a retained tap must not make attenuated playback louder.
+                if gain >= 1, extraOutputs.isEmpty, (caps[bundle] ?? 1) >= 1,
+                   !sleepTimerBook.contains(bundle), mix.listeningLimit?.enabled != true,
                    let latest = try? hardware.inventory(), latest.routes.output == uid,
                    latest.endpoint(uid, for: .output) != nil {
                     try? mixer.release(bundle)
@@ -660,6 +949,12 @@ public final class AudioBackend {
                                profile: profile, processes: processes,
                                mixer: health, mode: mode, meetingMode: meetingMode, status: status,
                                lastVerifiedAt: lastVerifiedAt, issues: issues,
-                               storageNeedsAttention: storageNeedsAttention)
+                               storageNeedsAttention: storageNeedsAttention,
+                               sleepTimers: sleepTimerBook.statuses(at: sleepClock()),
+                               meetingDetection: meetingDetectionStatus,
+                               observedManagedOutputs: managedOutputs.filter { health[$0.key] == .rendering },
+                               engineHealth: Dictionary(uniqueKeysWithValues: armedApps.compactMap { bundle in
+                                   (failedHealth[bundle] ?? mixer?.engineHealth(bundle)).map { (bundle, $0) }
+                               }))
     }
 }

@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import OSLog
+import Observation
 import SwiftUI
 import AuralDockCore
 import AuralDockMac
@@ -25,6 +26,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .mute: return model.toggleDefaultOutputMute()
         }
     }
+    private let batteryMonitor = AirPodsBatteryMonitor()
+    private let raycastBridge = RaycastBridge()
+    private let mcpBridge = RaycastBridge(isMCP: true)
+    private let updateController = SignedUpdateController()
     private var isShuttingDown = false
     private var appliedAppearance: AppearanceChoice?
 
@@ -43,11 +48,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             let runtime = try MacAudioRuntime(allowExperimentalMixer: true)
             let preferencesStore = PreferencesStore(file: prefsURL)
-            let model = AuralDockViewModel(runtime: runtime, preferencesStore: preferencesStore)
+            let usageFile = prefsURL.deletingLastPathComponent()
+                .appendingPathComponent("Usage", isDirectory: true).appendingPathComponent("usage-v1.json")
+            let model = AuralDockViewModel(runtime: runtime, preferencesStore: preferencesStore, audioUsageFile: usageFile)
             model.onSystemPrivacyRequested = {
                 SystemSettingsOpener.openMicrophonePrivacy()
             }
             self.viewModel = model
+            model.onAirPodsBatteryRefresh = { [weak self] in self?.batteryMonitor.refreshNow() }
 
             let coordinator = WindowCoordinator(
                 viewModel: model,
@@ -82,6 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.hudController = hud
 
             model.start()
+            updateController.start(model: model)
+            model.onCheckForUpdates = { [weak self] in self?.updateController.checkNow() }
             registerShortcuts()
             syncPresentedSurfaces()
             observeViewModelChanges()
@@ -100,6 +110,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isShuttingDown = true
         do {
             try viewModel.shutdown()
+            batteryMonitor.stop()
+            raycastBridge.stop()
+            mcpBridge.stop()
             shortcutManager.unregisterAll()
             mediaKeys.update(enabled: false)
             return .terminateNow
@@ -116,6 +129,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return .terminateCancel
             }
             isShuttingDown = true
+            batteryMonitor.stop()
+            raycastBridge.stop()
+            mcpBridge.stop()
             shortcutManager.unregisterAll()
             mediaKeys.update(enabled: false)
             return .terminateNow
@@ -123,9 +139,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let viewModel else { return }
+        guard let viewModel, !isShuttingDown else { return }
         for url in urls {
-            viewModel.handleDeepLink(url)
+            if url.host?.lowercased() == "mcp" {
+                mcpBridge.handle(url, model: viewModel)
+            } else if url.host?.lowercased() == "raycast" {
+                raycastBridge.handle(url, model: viewModel)
+            } else { viewModel.handleDeepLink(url) }
         }
         syncPresentedSurfaces()
     }
@@ -142,6 +162,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = viewModel.isOnboardingPresented
             _ = viewModel.isPanelPresented
             _ = viewModel.isInCallContext
+            _ = viewModel.snapshot.processes
+            _ = viewModel.recordingStatus
+            _ = viewModel.microphoneNoiseStatus
+            _ = viewModel.isStartingMicrophoneNoise
+            _ = viewModel.isRunningMicTest
+            _ = viewModel.isRunningToneTest
+            _ = viewModel.showMicrophoneActivity
+            _ = viewModel.localMicrophoneActive
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.syncPresentedSurfaces()
@@ -151,7 +179,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func syncPresentedSurfaces() {
-        guard let viewModel else { return }
+        guard let viewModel, !isShuttingDown else { return }
+        batteryMonitor.update(viewModel: viewModel)
+        raycastBridge.publish(viewModel)
+        mcpBridge.publish(viewModel)
+        updateController.sync()
         mediaKeys.update(enabled: viewModel.preferences.handleMediaKeys == true)
         let appearance = viewModel.preferences.appearance ?? .system
         if appliedAppearance != appearance {
@@ -162,6 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .dark: NSAppearance(named: .darkAqua)
             }
         }
+        viewModel.evaluateContextProfiles(frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         statusBarController?.updateAppearance()
         notchPanelController?.syncVisibility()
         hudController?.syncHUD()
@@ -214,6 +247,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             viewModel.setMeetingMode(!viewModel.snapshot.meetingMode)
         case .toggleInputGuard:
             viewModel.setInputGuardEnabled(!viewModel.snapshot.profile.guardInput)
+        case .muteConnectedMicrophones:
+            viewModel.muteAllConnectedMicrophones()
         case .appVolumeUp, .appVolumeDown, .appMute:
             viewModel.handleAppHotkey(action,
                                       frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
@@ -306,10 +341,19 @@ final class StatusBarController: NSObject {
         }
         let shownName = Date.now < showOutputUntil
             ? output?.transport.symbolName(for: .output) ?? symbolName : symbolName
-        let symbol = NSImage(systemSymbolName: shownName, accessibilityDescription: readiness.headline)
+        let recording = viewModel.recordingStatus?.state == .recording
+        let mic = viewModel.showMicrophoneActivity
+        let title = recording && mic ? " REC · MIC" : recording ? " REC" : mic ? " MIC" : ""
+        let description = recording && mic ? "Recording playback; audio input activity" :
+            recording ? "Recording application audio" : mic ? "Audio input activity detected" : readiness.headline
+        let symbol = NSImage(systemSymbolName: recording ? "record.circle.fill" : mic ? "mic.fill" : shownName,
+                             accessibilityDescription: description)
         symbol?.isTemplate = true
         button.image = symbol
-        button.toolTip = "AuralDock — \(readiness.headline)"
+        button.contentTintColor = recording ? .systemRed : mic ? .systemOrange : nil
+        button.imagePosition = recording || mic ? .imageLeading : .imageOnly
+        button.title = title
+        button.toolTip = "AuralDock — \(description)"
     }
 
     @objc private func handleStatusButtonClick(_ sender: AnyObject?) {
@@ -388,7 +432,8 @@ final class NotchPanelController: NSObject {
     private let onOpenSettings: (SettingsSection) -> Void
     private let onQuit: () -> Void
     private var panel: NSPanel?
-    private var isExpanded = false
+    private let panelState = NotchPanelState()
+    private var isExpanded: Bool { panelState.expanded }
     private var hoverTask: Task<Void, Never>?
     private var screenObserver: (any NSObjectProtocol)?
     private var outsideClickMonitor: Any?
@@ -424,7 +469,8 @@ final class NotchPanelController: NSObject {
 
     func setExpanded(_ expanded: Bool, animated: Bool = true) {
         guard isExpanded != expanded else { return }
-        isExpanded = expanded
+        panelState.expanded = expanded
+        if !expanded { panelState.fullControls = false }
         rebuildPanelFrame(animated: animated)
         if expanded {
             outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
@@ -444,18 +490,26 @@ final class NotchPanelController: NSObject {
 
     func syncVisibility() {
         guard viewModel.preferences.notchEnabled, let screen = notchScreen() else {
+            setExpanded(false, animated: false)
+            hoverTask?.cancel()
+            panelState.visible = false
             panel?.orderOut(nil)
-            isExpanded = false
             return
         }
         let shouldHideIdle = viewModel.preferences.notchAutoHideWhenIdle
             && !isExpanded
             && viewModel.readiness.state == .verified
             && !viewModel.isInCallContext
+            && viewModel.recordingStatus?.state != .recording
+            && !viewModel.showMicrophoneActivity
+            && !(viewModel.snapshot.processes ?? []).contains(where: { $0.isPlaying })
         if shouldHideIdle {
+            hoverTask?.cancel()
+            panelState.visible = false
             panel?.orderOut(nil)
             return
         }
+        panelState.visible = true
         ensurePanel(for: screen)
         rebuildPanelFrame(animated: false)
         panel?.orderFrontRegardless()
@@ -484,11 +538,13 @@ final class NotchPanelController: NSObject {
         let host = NSHostingController(
             rootView: NotchHostView(
                 viewModel: viewModel,
-                isExpanded: Binding(
-                    get: { [weak self] in self?.isExpanded ?? false },
-                    set: { [weak self] next in self?.setExpanded(next) }
-                ),
-                notchHeight: max(30, screen.safeAreaInsets.top),
+                panelState: panelState,
+                onSetExpanded: { [weak self] next in self?.setExpanded(next) },
+                onSetFullControls: { [weak self] next in
+                    guard let self, self.panelState.fullControls != next else { return }
+                    self.panelState.fullControls = next
+                    self.rebuildPanelFrame(animated: true)
+                },
                 onHoverChanged: { [weak self] hovering in
                     self?.handleHover(hovering)
                 },
@@ -518,13 +574,12 @@ final class NotchPanelController: NSObject {
     private func rebuildPanelFrame(animated: Bool) {
         guard let panel, let screen = notchScreen() else { return }
         let notchHeight = max(30, screen.safeAreaInsets.top)
-        let width: CGFloat = isExpanded ? AuralTokens.notchExpandedWidth : 210
-        let height: CGFloat = isExpanded ? 620 : notchHeight
+        let width: CGFloat = isExpanded ? AuralTokens.notchExpandedWidth : 300
+        let expandedHeight: CGFloat = panelState.fullControls ? 660 : 430
+        let height: CGFloat = isExpanded ? min(expandedHeight, screen.frame.height - notchHeight - 12) : 36
         let x = screen.frame.midX - width / 2
-        // Anchor directly below the physical notch cutout when expanded, or flush within the top safe area when collapsed.
-        let y = isExpanded
-            ? (screen.frame.maxY - notchHeight - height)
-            : (screen.frame.maxY - notchHeight)
+        // Both states remain below the physical camera housing.
+        let y = screen.frame.maxY - notchHeight - height
         let frame = NSRect(x: x, y: y, width: width, height: height)
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { context in

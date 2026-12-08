@@ -35,12 +35,46 @@ if [[ "$bundle_minimum" != "14.2" || "$binary_minimum" != "$bundle_minimum" ]]; 
 fi
 
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/auraldock-dmg.XXXXXX")"
-trap 'rm -rf "$work_dir"' EXIT
-mkdir "$work_dir/volume"
-ditto "$app" "$work_dir/volume/AuralDock.app"
-ln -s /Applications "$work_dir/volume/Applications"
+work_dir="$(cd "$work_dir" && pwd -P)"
+mount_dir="$work_dir/mounted"
+mount_pending=0
+cleanup() {
+    if [[ "$mount_pending" == 1 ]]; then
+        # Never recursively delete a directory that may still be a mounted disk.
+        if ! /usr/sbin/diskutil eject "$mount_dir" >/dev/null 2>&1; then
+            echo "Could not confirm disk image ejection; retaining temporary directory: $work_dir" >&2
+            return
+        fi
+    fi
+    rm -rf "$work_dir"
+}
+trap cleanup EXIT
 image="$work_dir/$image_name"
-hdiutil create -volname AuralDock -srcfolder "$work_dir/volume" -fs HFS+ -format UDZO "$image"
+major="$(sw_vers -productVersion | cut -d. -f1)"
+if [[ "$major" -ge 27 ]]; then
+    # macOS 27 deprecates hdiutil. Use a temporary raw APFS image,
+    # then convert the detached image to the same compressed UDZO format.
+    raw="$work_dir/staging.dmg"
+    app_kib="$(du -sk "$app" | awk '{print $1}')"
+    image_kib=$(( app_kib * 2 + 131072 ))
+    /usr/sbin/diskutil image create blank --format RAW --size "${image_kib}k" --volumeName AuralDock -fs APFS "$raw"
+    mount_pending=1
+    /usr/sbin/diskutil image attach --nobrowse --mountPoint "$mount_dir" "$raw"
+    actual_mount="$(/usr/sbin/diskutil info -plist "$mount_dir" | plutil -extract MountPoint raw -o - -)"
+    [[ "$actual_mount" == "$mount_dir" ]]
+    ditto "$app" "$mount_dir/AuralDock.app"
+    ln -s /Applications "$mount_dir/Applications"
+    codesign --verify --strict "$mount_dir/AuralDock.app"
+    /usr/sbin/diskutil eject "$mount_dir"
+    mount_pending=0
+    /usr/sbin/diskutil image create from --format UDZO "$raw" "$image"
+else
+    # Preserve the validated folder-to-HFS+ workflow on older build hosts.
+    mkdir "$work_dir/volume"
+    ditto "$app" "$work_dir/volume/AuralDock.app"
+    ln -s /Applications "$work_dir/volume/Applications"
+    hdiutil create -volname AuralDock -srcfolder "$work_dir/volume" -fs HFS+ -format UDZO "$image"
+fi
 
 if [[ "${1:-}" == "--distribution" ]]; then
     codesign --timestamp --sign "$AURALDOCK_CODESIGN_IDENTITY" --identifier com.auraldock.app.diskimage "$image"

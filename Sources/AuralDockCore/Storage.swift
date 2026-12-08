@@ -2,6 +2,7 @@ import Foundation
 
 public struct Settings: Codable, Equatable, Sendable {
     public var activeProfileID = "work"
+    public var contextProfileRules: [ContextProfileRule]?
     public var profiles = Profile.templates
     public var favoriteOutputs: Set<String> = []
     public var pinnedApps: Set<String>?
@@ -15,6 +16,9 @@ public struct Settings: Codable, Equatable, Sendable {
 
     var isValid: Bool {
         activeProfile != nil && Set(profiles.map(\.id)).count == profiles.count &&
+        (contextProfileRules?.count ?? 0) <= 64 &&
+        Set((contextProfileRules ?? []).map(\.id)).count == (contextProfileRules?.count ?? 0) &&
+        (contextProfileRules?.allSatisfy { rule in rule.isValid && profiles.contains(where: { $0.id == rule.profileID }) } ?? true) &&
         profiles.allSatisfy(\.isValid) && (0...90).contains(incidentRetentionDays) &&
         (savedEqualizers?.count ?? 0) <= 128 &&
         (savedEqualizers?.allSatisfy { !$0.name.isEmpty && $0.equalizer.isValid } ?? true)

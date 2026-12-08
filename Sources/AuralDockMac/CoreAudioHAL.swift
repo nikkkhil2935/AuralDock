@@ -58,6 +58,20 @@ enum HAL {
         return value.takeRetainedValue() as String
     }
 
+    static func aggregateComposition(_ id: AudioObjectID) throws -> [String: Any] {
+        var property = address(kAudioAggregateDevicePropertyComposition)
+        var value: Unmanaged<CFDictionary>?
+        var size = UInt32(MemoryLayout.size(ofValue: value))
+        try check(withUnsafeMutablePointer(to: &value) {
+            AudioObjectGetPropertyData(id, &property, 0, nil, &size, $0)
+        })
+        guard size == UInt32(MemoryLayout.size(ofValue: value)), let value,
+              let result = value.takeRetainedValue() as? [String: Any] else {
+            throw BackendError.verificationFailed
+        }
+        return result
+    }
+
     static func ids(_ id: AudioObjectID, _ property: AudioObjectPropertyAddress) throws -> [AudioObjectID] {
         var address = property
         var size: UInt32 = 0
@@ -139,6 +153,52 @@ enum HAL {
 @MainActor
 final class CoreAudioHAL: AudioHardware {
     private var retainedTests: [AudioIO] = []
+    private var noiseSession: MicrophoneNoiseSession?
+    private var noiseLastStatus: MicrophoneNoiseStatus?
+    private var noiseGeneration = 0
+
+    var microphoneNoiseStatus: MicrophoneNoiseStatus? { noiseSession?.status ?? noiseLastStatus }
+
+    func startMicrophoneNoise(source: String, destination: String, strength: Double) async throws {
+        guard noiseSession == nil, retainedTests.isEmpty, (0...1).contains(strength) else { throw BackendError.testInProgress }
+        let generation = noiseGeneration
+        if microphonePermission == .undetermined { _ = await AVCaptureDevice.requestAccess(for: .audio) }
+        try Task.checkCancellation()
+        guard generation == noiseGeneration, noiseSession == nil else { throw CancellationError() }
+        guard microphonePermission == .authorized else { throw BackendError.permissionDenied }
+        let session = try MicrophoneNoiseSession(hal: self, source: source, destination: destination, strength: strength)
+        noiseSession = session
+        do { try session.start() }
+        catch {
+            session.disable(detail: "Could not start microphone audio bridge")
+            do { try session.close(); noiseLastStatus = session.status; noiseSession = nil } catch { /* Retain callback context until teardown succeeds. */ }
+            throw error
+        }
+    }
+
+    func stopMicrophoneNoise() throws {
+        noiseGeneration += 1
+        guard let session = noiseSession else { return }
+        session.disable()
+        do {
+            try session.close()
+            noiseLastStatus = session.status
+            noiseSession = nil
+        } catch { throw BackendError.cleanupFailed }
+    }
+
+    func pollMicrophoneNoise() {
+        guard let session = noiseSession else { return }
+        if session.needsCleanup || !session.verify(hal: self) {
+            session.disable(detail: session.needsCleanup ? nil : "Microphone, route, format or audio stream changed")
+            do { try session.close(); noiseLastStatus = session.status; noiseSession = nil } catch {}
+        }
+    }
+
+    func setMicrophoneNoiseStrength(_ strength: Double) throws {
+        guard let noiseSession else { throw BackendError.unsupported }
+        try noiseSession.setStrength(strength)
+    }
 
     func inventory() throws -> Inventory {
         let devices = try indexedDevices()
@@ -190,8 +250,9 @@ final class CoreAudioHAL: AudioHardware {
             guard let pid = try? HAL.read(id, HAL.address(kAudioProcessPropertyPID), initial: Int32(0)),
                   pid > 0, pid != ProcessInfo.processInfo.processIdentifier else { return nil }
             let playing = (try? HAL.read(id, HAL.address(kAudioProcessPropertyIsRunningOutput), initial: UInt32(0))) == 1
+            let input = (try? HAL.read(id, HAL.address(kAudioProcessPropertyIsRunningInput), initial: UInt32(0))).map { $0 != 0 }
             let bundle = try? HAL.string(id, kAudioProcessPropertyBundleID)
-            return AudioProcess(id: id, pid: pid, bundleID: bundle?.isEmpty == false ? bundle : nil, isPlaying: playing)
+            return AudioProcess(id: id, pid: pid, bundleID: bundle?.isEmpty == false ? bundle : nil, isPlaying: playing, isRunningInput: input)
         }.sorted { $0.id < $1.id }
     }
 
@@ -202,6 +263,11 @@ final class CoreAudioHAL: AudioHardware {
     private let mute = HAL.address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput)
     private let nominalSampleRate = HAL.address(kAudioDevicePropertyNominalSampleRate)
     private let inputGain = HAL.address(kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeInput)
+
+    func exclusiveOwnerPID(_ uid: String, direction: Direction) -> Int32? {
+        guard let id = try? resolve(uid, for: direction) else { return nil }
+        return try? HAL.read(id, HAL.address(kAudioDevicePropertyHogMode), initial: Int32(-1))
+    }
 
     func inspectDevice(_ uid: String, direction: Direction) throws -> DeviceInspection {
         let id = try resolve(uid, for: direction)
@@ -340,6 +406,19 @@ final class CoreAudioHAL: AudioHardware {
         return (try? HAL.read(id, address, initial: UInt32(0))).map { $0 != 0 }
     }
 
+    func canSetInputMute(_ uid: String) -> Bool {
+        guard let id = try? resolve(uid, for: .input), inputIsMuted(uid) != nil else { return false }
+        return HAL.writable(id, HAL.address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeInput))
+    }
+
+    func setInputMute(_ muted: Bool, on uid: String) throws {
+        let id = try resolve(uid, for: .input)
+        let address = HAL.address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeInput)
+        guard canSetInputMute(uid) else { throw BackendError.unsupported }
+        try writeControl(UInt32(muted ? 1 : 0), at: address, id: id)
+        guard inputIsMuted(uid) == muted else { throw BackendError.verificationFailed }
+    }
+
     func testMicrophone(_ uid: String) async throws -> Double {
         _ = try resolve(uid, for: .input)
         if microphonePermission == .undetermined { _ = await AVCaptureDevice.requestAccess(for: .audio) }
@@ -408,9 +487,29 @@ final class AudioIO {
         self.io = io
     }
 
-    var failed: Bool { ad_io_failed(io) }
-    var frames: UInt64 { ad_io_frames(io) }
-    var peak: Float { ad_io_peak(io) }
+    var failed: Bool { released || ad_io_failed(io) }
+    var frames: UInt64 { released ? 0 : ad_io_frames(io) }
+    var peak: Float { released ? 0 : ad_io_peak(io) }
+    func healthSample(sessionID: UUID, rate: Double, delay: Int, watchdog: Bool) -> EngineHealthSample? {
+        guard !released else { return nil }
+        var counters = ADIOHealth()
+        guard ad_io_health(io, &counters) else { return nil }
+        return EngineHealthSample(sessionID: sessionID, sampleRate: rate,
+            configuredDelayMS: delay, frames: counters.frames, callbacks: counters.callbacks,
+            invalidBuffers: counters.invalidBuffers, timestampGaps: counters.timestampGaps,
+            estimatedMissingFrames: counters.missingFrames, overBudget: counters.overBudget,
+            timedCallbacks: counters.timedCallbacks, peakRenderMicros: counters.peakRenderMicros,
+            recordingDroppedFrames: counters.recordingDroppedFrames, watchdogTriggered: watchdog)
+    }
+    func listeningMeter(sessionID: UUID, rate: Double) -> ListeningMeterSample? {
+        guard !released, enabled, !failed, let dsp = ad_io_dsp(io) else { return nil }
+        var meter = ADListeningMeter(frames: 0, activeFrames: 0, limitedFrames: 0, energyMicrounits: 0, blockPeak: 0)
+        guard ad_dsp_listening_meter(dsp, &meter) else { return nil }
+        return ListeningMeterSample(sessionID: sessionID, rate: rate, frames: meter.frames,
+                                    activeFrames: meter.activeFrames, limitedFrames: meter.limitedFrames,
+                                    energyMicrounits: meter.energyMicrounits, blockPeak: Double(meter.blockPeak))
+    }
+    var recordingRing: OpaquePointer? { released ? nil : ad_io_recording(io) }
     var enabled: Bool = false {
         didSet { if !released { ad_io_enable(io, enabled) } }
     }
@@ -436,11 +535,41 @@ final class AudioIO {
         let filters = request.equalizer.filters.map {
             ADEQFilter(kind: $0.kind.rawValue, frequency: $0.frequency, gain: $0.gain, quality: $0.quality)
         }
-        let headroom = -min(60, filters.reduce(0) { $0 + max(0, $1.gain) })
         guard filters.withUnsafeBufferPointer({
             ad_dsp_set_filters(dsp, $0.baseAddress, $0.count,
-                               request.equalizer.preamp ?? headroom, request.equalizer.bypassed)
+                               request.equalizer.effectivePreamp, request.equalizer.bypassed)
         }) else { throw BackendError.invalidSettings }
+        guard request.voiceClarity.isValid,
+              ad_dsp_set_voice_clarity(dsp, request.voiceClarity.mode.rawValue,
+                                       Float(request.voiceClarity.strength)) else { throw BackendError.invalidSettings }
+        guard request.normalization.isValid,
+              ad_dsp_set_normalization(dsp, request.normalization.enabled,
+                                       Float(request.normalization.targetDBFS)) else { throw BackendError.invalidSettings }
+        guard request.spatial.isValid,
+              ad_dsp_set_spatial(dsp, request.spatial.enabled, Float(request.spatial.width),
+                                 Float(request.spatial.crossfeed), Float(request.spatial.ambience)) else {
+            throw BackendError.invalidSettings
+        }
+        guard request.bassEnhancement.isValid,
+              ad_dsp_set_bass(dsp, request.bassEnhancement.enabled, Float(request.bassEnhancement.frequency),
+                              Float(request.bassEnhancement.bassDB), Float(request.bassEnhancement.subDB)) else {
+            throw BackendError.invalidSettings
+        }
+        guard request.stereoBalance.isValid,
+              ad_dsp_set_stereo_balance(dsp, Float(request.stereoBalance.left), Float(request.stereoBalance.right)) else {
+            throw BackendError.invalidSettings
+        }
+        guard request.monoAudio.isValid,
+              ad_dsp_set_mono(dsp, request.monoAudio.mode.rawValue, Float(request.monoAudio.rightWeight)) else {
+            throw BackendError.invalidSettings
+        }
+        guard request.listeningLimit.isValid,
+              ad_dsp_set_listening_limit(dsp, request.listeningLimit.enabled,
+                                        Float(request.listeningLimit.peakDBFS)) else { throw BackendError.invalidSettings }
+        guard request.audioDelay.isValid,
+              ad_dsp_set_delay(dsp, UInt32(request.audioDelay.milliseconds)) else {
+            throw BackendError.unsupported
+        }
         ad_dsp_set_boosted_gain(dsp, Float(request.gain))
     }
 
