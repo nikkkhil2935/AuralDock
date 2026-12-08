@@ -9,14 +9,24 @@ import AuralDockPresentation
 @MainActor
 final class RaycastBridge {
     private var lastPublish: ContinuousClock.Instant?
-    private var lastPrompt: ContinuousClock.Instant?
-    private var prompting = false
+    private static var lastPrompt: ContinuousClock.Instant?
+    private static var prompting = false
+    private let isMCP: Bool
+    init(isMCP: Bool = false) { self.isMCP = isMCP }
+    private var channel: String { isMCP ? "MCP" : "Raycast" }
+    private func isEnabled(_ model: AuralDockViewModel) -> Bool {
+        isMCP ? model.preferences.mcpIntegrationEnabled == true : model.preferences.raycastIntegrationEnabled == true
+    }
+    private func allowsChanges(_ model: AuralDockViewModel) -> Bool {
+        isEnabled(model) && (!isMCP || model.preferences.mcpAllowChanges == true)
+    }
     private var enabled = false
 
     // This is an opt-in same-user data export, not an authentication channel.
     private var directory: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/AuralDock/Raycast", isDirectory: true)
+            .appendingPathComponent("Library/Application Support/AuralDock", isDirectory: true)
+            .appendingPathComponent(channel, isDirectory: true)
     }
     private var file: URL { directory.appendingPathComponent("state-v1.json") }
 
@@ -32,7 +42,7 @@ final class RaycastBridge {
     }
 
     func publish(_ model: AuralDockViewModel, force: Bool = false) {
-        guard model.preferences.raycastIntegrationEnabled == true else {
+        guard isEnabled(model) else {
             if enabled || lastPublish == nil { stop() }
             return
         }
@@ -47,7 +57,8 @@ final class RaycastBridge {
             guard let id = row.bundleID, !row.isIgnored, row.mix.gain.isFinite else { return nil }
             return .init(bundle: id, name: row.displayName,
                          percent: Int((min(1,max(0,row.mix.gain))*100).rounded()),
-                         muted: row.mix.muted, armed: row.isArmed)
+                         muted: row.mix.muted, armed: row.isArmed,
+                         health: isMCP ? row.health.map { String(describing: $0) } : nil)
         }
         let devices = (snapshot.inventory?.devices ?? []).filter {
             !hidden.contains($0.id) && !VirtualDevicePolicy.isOwned($0.id)
@@ -60,7 +71,10 @@ final class RaycastBridge {
         let state = RaycastSnapshot(updatedAt: Date().timeIntervalSince1970, profileID: snapshot.profile.id,
             meeting: snapshot.meetingMode, bypassed: snapshot.mode == .bypassed,
             apps: Array(apps.prefix(256)), devices: Array(devices.prefix(256)),
-            profiles: Array(model.settings.profiles.prefix(128).map { .init(id: $0.id, name: $0.name) }))
+            profiles: Array(model.settings.profiles.prefix(128).map { .init(id: $0.id, name: $0.name) }),
+            allowChanges: isMCP ? allowsChanges(model) : nil,
+            mixerAvailable: isMCP ? model.mixerAvailable : nil,
+            inventoryAvailable: isMCP ? snapshot.inventory != nil : nil)
         do {
             let data = try JSONEncoder().encode(state)
             guard data.count <= 262144 else { stop(); return }
@@ -105,22 +119,23 @@ final class RaycastBridge {
     }
 
     func handle(_ url: URL, model: AuralDockViewModel) {
-        guard let request = RaycastRequest.parse(url) else { return }
-        guard model.preferences.raycastIntegrationEnabled == true else {
+        guard let request = RaycastRequest.parse(url, host: isMCP ? "mcp" : "raycast") else { return }
+        guard isEnabled(model) else {
             model.handleDeepLink(URL(string: "auraldock://settings/automation")!)
             return
         }
         if request == .refresh { publish(model); return }
-        guard !prompting, lastPrompt.map({ $0.duration(to: .now) >= .seconds(2) }) ?? true else { return }
+        guard allowsChanges(model), !Self.prompting,
+              Self.lastPrompt.map({ $0.duration(to: .now) >= .seconds(2) }) ?? true else { return }
         model.refreshNow()
         // Muting remains available during bypass; other requests do not exit bypass.
         guard model.snapshot.mode != .bypassed || request == .muteMicrophones else { return }
         guard let prompt = description(request, model: model) else { return }
-        prompting = true; lastPrompt = .now
-        defer { prompting = false; publish(model, force: true) }
+        Self.prompting = true; Self.lastPrompt = .now
+        defer { Self.prompting = false; publish(model, force: true) }
         let alert = NSAlert()
         alert.messageText = prompt
-        alert.informativeText = "A local application requested this action through the Raycast interface. The sender cannot be verified. Continue only if you requested it."
+        alert.informativeText = "A local application requested this action through the \(channel) interface. The sender cannot be verified. Continue only if you requested it."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Allow Once")
         NSApp.activate(ignoringOtherApps: true)
@@ -128,7 +143,7 @@ final class RaycastBridge {
         guard alert.runModal() == .alertSecondButtonReturn,
               presentedAt.duration(to: .now) <= .seconds(60) else { return }
         model.refreshNow()
-        guard model.preferences.raycastIntegrationEnabled == true,
+        guard allowsChanges(model),
               model.snapshot.mode != .bypassed || request == .muteMicrophones,
               description(request, model: model) == prompt else { return }
         switch request {

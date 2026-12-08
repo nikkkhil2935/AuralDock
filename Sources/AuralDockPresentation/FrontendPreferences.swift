@@ -216,6 +216,8 @@ public struct FrontendPreferences: Codable, Equatable, Sendable {
     public var shortcutBindings: [ShortcutAction: ShortcutBinding] = ShortcutBinding.defaults
     public var allowAudioControlLinks: Bool?
     public var raycastIntegrationEnabled: Bool?
+    public var mcpIntegrationEnabled: Bool?
+    public var mcpAllowChanges: Bool?
     public var volumeStep: VolumeStep?
     public var appearance: AppearanceChoice?
     public var popupDensity: PopupDensity?

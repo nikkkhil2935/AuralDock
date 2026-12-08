@@ -27,7 +27,7 @@ All features are individually scoped and integrated on a cumulative feature-bran
 | 21 | Virtual audio devices | Partial | Separate microphone and cable HAL plug-in source, fixed 48 kHz, routing policy and deployment instructions; driver compile, signing, install and native validation pending |
 | 22 | Audio Unit plugin support | Partial | AU effect discovery, ordered saved chains, parameter overrides, isolated synthetic offline probe and reported latency; signed helper packaging, native verification and realtime hosting pending |
 | 23 | Raycast integration | Source implemented | Opt-in local snapshot, searchable Raycast commands, strict URL requests and native confirmation; extension build and Mac verification pending |
-| 24 | Local MCP server for AI control | Pending | Local-only, least privilege, explicit mutating permissions and input validation |
+| 24 | Local MCP server for AI control | Source implemented | Local stdio server, independent opt-in read export, double write opt-in, strict requests and native confirmation; dependency/client and Mac verification pending |
 | 25 | Audio usage statistics | Pending | Local opt-in aggregate counters, reset and no content collection |
 | 26 | Automatic application updates | Pending | Signed releases/feed, verification, rollback and user control |
 | 27 | Preset import and export | Pending | Versioned validated format, size bounds and no secrets |

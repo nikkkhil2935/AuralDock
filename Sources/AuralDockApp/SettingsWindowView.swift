@@ -443,6 +443,7 @@ struct SettingsWindowView: View {
             AudioSleepTimerSettings(viewModel: viewModel)
             AutomaticMeetingSettings(viewModel: viewModel)
             RaycastIntegrationCard(viewModel: viewModel)
+            MCPIntegrationCard(viewModel: viewModel)
             AuralSurfaceCard {
                 VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
                     Toggle("Allow Audio Control Links", isOn: Binding(

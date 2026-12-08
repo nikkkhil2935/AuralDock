@@ -9,10 +9,11 @@ public enum RaycastRequest: Equatable, Sendable {
     case muteMicrophones
     case refresh
 
-    public static func parse(_ url: URL) -> Self? {
+    public static func parse(_ url: URL, host: String = "raycast") -> Self? {
+        guard ["raycast", "mcp"].contains(host) else { return nil }
         guard url.absoluteString.utf8.count <= 4096,
               let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              c.scheme == "auraldock", c.host == "raycast", c.path == "/v1",
+              c.scheme == "auraldock", c.host == host, c.path == "/v1",
               c.user == nil, c.password == nil, c.port == nil, c.fragment == nil,
               let items = c.queryItems, items.count <= 4 else { return nil }
         var fields: [String: String] = [:]
@@ -56,8 +57,9 @@ public struct RaycastSnapshot: Codable, Equatable, Sendable {
         public let name: String
         public let percent: Int
         public let muted, armed: Bool
-        public init(bundle: String, name: String, percent: Int, muted: Bool, armed: Bool) {
-            self.bundle = bundle; self.name = name; self.percent = percent; self.muted = muted; self.armed = armed
+        public let health: String?
+        public init(bundle: String, name: String, percent: Int, muted: Bool, armed: Bool, health: String? = nil) {
+            self.bundle = bundle; self.name = name; self.percent = percent; self.muted = muted; self.armed = armed; self.health = health
         }
     }
     public struct Device: Codable, Equatable, Sendable {
@@ -75,13 +77,18 @@ public struct RaycastSnapshot: Codable, Equatable, Sendable {
     public let updatedAt: Double
     public let profileID: String
     public let meeting, bypassed: Bool
+    public let allowChanges: Bool?
+    public let mixerAvailable: Bool?
+    public let inventoryAvailable: Bool?
     public let apps: [App]
     public let devices: [Device]
     public let profiles: [Preset]
     public init(updatedAt: Double, profileID: String, meeting: Bool, bypassed: Bool,
-                apps: [App], devices: [Device], profiles: [Preset]) {
+                apps: [App], devices: [Device], profiles: [Preset],
+                allowChanges: Bool? = nil, mixerAvailable: Bool? = nil, inventoryAvailable: Bool? = nil) {
         version = 1; self.updatedAt = updatedAt; self.profileID = profileID
         self.meeting = meeting; self.bypassed = bypassed
         self.apps = apps; self.devices = devices; self.profiles = profiles
+        self.allowChanges = allowChanges; self.mixerAvailable = mixerAvailable; self.inventoryAvailable = inventoryAvailable
     }
 }
