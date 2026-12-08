@@ -20,8 +20,8 @@ struct ADDSP {
     unsigned blendFrames;
     float gain;
     float gainDestination;
-    float limiterGain;
-    float limiterRelease;
+    double limiterGain;
+    double limiterRelease;
     _Atomic(float) targetGain;
     // Packed mode and strength are published atomically by the control thread.
     _Atomic(uint32_t) voiceTarget;
@@ -48,8 +48,8 @@ struct ADDSP {
     double bassSmooth, bassAlpha, bassSubAlpha;
     double bassAmount, subAmount;
     double bassProtection, bassRelease;
-    float spatialWidth, spatialCrossfeed, spatialAmbience;
-    float spatialLow, spatialAlpha, spatialSmooth;
+    double spatialWidth, spatialCrossfeed, spatialAmbience, spatialSmooth;
+    float spatialLow, spatialAlpha;
     float spatialDelay[4096];
     unsigned spatialIndex, spatialDelayFrames;
     float normEnergy, normGain, normBlend;
@@ -80,7 +80,7 @@ ADDSP *ad_dsp_create(double sampleRate) {
     atomic_init(&dsp->delayEpoch, 0);
     dsp->rampFrames = (unsigned)(sampleRate * 0.025);
     dsp->limiterGain = 1;
-    dsp->limiterRelease = (float)(1 - exp(-1 / (sampleRate * 0.05)));
+    dsp->limiterRelease = 1 - exp(-1 / (sampleRate * 0.05));
     atomic_init(&dsp->targetGain, 0);
     atomic_init(&dsp->voiceTarget, 0);
     atomic_init(&dsp->normalizationTarget, 0);
@@ -106,7 +106,7 @@ ADDSP *ad_dsp_create(double sampleRate) {
     dsp->bassRelease = 1 - exp(-1 / (sampleRate * 0.12));
     dsp->spatialWidth = 1;
     dsp->spatialAlpha = (float)(1 - exp(-2 * pi * 700 / sampleRate));
-    dsp->spatialSmooth = (float)(1 - exp(-1 / (sampleRate * 0.025)));
+    dsp->spatialSmooth = 1 - exp(-1 / (sampleRate * 0.025));
     dsp->spatialDelayFrames = (unsigned)lround(sampleRate * 0.012);
     dsp->normGain = 1;
     dsp->normMeterAttack = (float)(1 - exp(-1 / (sampleRate * 0.075)));
@@ -363,13 +363,14 @@ bool ad_dsp_set_spatial(ADDSP *dsp, bool enabled, float width, float crossfeed, 
 // remains unchanged so summing the result to mono preserves the original center.
 // No feedback, no HRTF claims, no callback allocation or external audio capture.
 static void spatial_frame(ADDSP *dsp, float x[2], float width, float crossfeed, float ambience) {
-    float alpha = dsp->spatialSmooth;
+    // Float smoothing can stall before the width reaches the bypass threshold.
+    double alpha = dsp->spatialSmooth;
     dsp->spatialWidth += (width - dsp->spatialWidth) * alpha;
     dsp->spatialCrossfeed += (crossfeed - dsp->spatialCrossfeed) * alpha;
     dsp->spatialAmbience += (ambience - dsp->spatialAmbience) * alpha;
-    if (fabsf(dsp->spatialWidth - width) < 0.00001f) dsp->spatialWidth = width;
-    if (fabsf(dsp->spatialCrossfeed - crossfeed) < 0.00001f) dsp->spatialCrossfeed = crossfeed;
-    if (fabsf(dsp->spatialAmbience - ambience) < 0.00001f) dsp->spatialAmbience = ambience;
+    if (fabs(dsp->spatialWidth - width) < 0.00001) dsp->spatialWidth = width;
+    if (fabs(dsp->spatialCrossfeed - crossfeed) < 0.00001) dsp->spatialCrossfeed = crossfeed;
+    if (fabs(dsp->spatialAmbience - ambience) < 0.00001) dsp->spatialAmbience = ambience;
 
     float mid = x[0] * 0.5f + x[1] * 0.5f;
     float side = x[0] * 0.5f - x[1] * 0.5f;
@@ -385,9 +386,9 @@ static void spatial_frame(ADDSP *dsp, float x[2], float width, float crossfeed, 
     if (dsp->spatialWidth == 1 && dsp->spatialCrossfeed == 0 && dsp->spatialAmbience == 0) return;
     // Crossfeed affects low frequencies more than treble; ambience is a
     // bounded feed-forward mix of the original and delayed high-frequency side.
-    float shaped = side - 0.6f * dsp->spatialCrossfeed * dsp->spatialLow;
-    shaped += 0.30f * dsp->spatialAmbience * (delayed - highSide);
-    shaped *= dsp->spatialWidth;
+    float shaped = side - 0.6f * (float)dsp->spatialCrossfeed * dsp->spatialLow;
+    shaped += 0.30f * (float)dsp->spatialAmbience * (delayed - highSide);
+    shaped *= (float)dsp->spatialWidth;
     x[0] = mid + shaped;
     x[1] = mid - shaped;
 }
@@ -670,8 +671,10 @@ void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames)
         if (listeningEnabled && peak > ceiling) ++limitedFrames;
         if (allowed < dsp->limiterGain) dsp->limiterGain = allowed;
         else dsp->limiterGain += (allowed - dsp->limiterGain) * dsp->limiterRelease;
+        // Keep release state at double precision so it can return to unity.
+        float limiterGain = (float)dsp->limiterGain;
         for (size_t channel = 0; channel < 2; ++channel) {
-            output[frame * 2 + channel] = fmaxf(-ceiling, fminf(ceiling, stereo[channel] * dsp->limiterGain));
+            output[frame * 2 + channel] = fmaxf(-ceiling, fminf(ceiling, stereo[channel] * limiterGain));
         }
         if (listeningEnabled) {
             float l = output[frame * 2], r = output[frame * 2 + 1];
