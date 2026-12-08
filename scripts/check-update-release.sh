@@ -10,10 +10,11 @@ readkey() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist"; }
 [[ "$(readkey CFBundleIdentifier)" == com.auraldock.app ]]
 [[ "$(readkey SUFeedURL)" == "https://github.com/nikkkhil2935/AuralDock/releases/download/updates/appcast.xml" ]]
 [[ "$(readkey SURequireSignedFeed)" == true && "$(readkey SUVerifyUpdateBeforeExtraction)" == true ]]
+[[ "$(readkey SUSignedFeedFailureExpirationInterval)" == 0 ]]
 [[ "$(readkey SUAllowsAutomaticUpdates)" == false && "$(readkey SUEnableAutomaticChecks)" == false ]]
 [[ "$(readkey SUEnableSystemProfiling)" == false ]]
 key="$(readkey SUPublicEDKey)"
-[[ "$key" =~ ^[A-Za-z0-9+/]{43}=$ ]]
+[[ "$key" =~ ^[A-Za-z0-9+/]{43}=$ && "$key" != AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= ]]
 [[ "$(printf '%s' "$key" | /usr/bin/base64 -D | /usr/bin/wc -c | tr -d ' ')" == 32 ]]
 [[ "$(readkey CFBundleVersion)" =~ ^[1-9][0-9]*$ ]]
 [[ -d "$app/Contents/Frameworks/Sparkle.framework" ]]

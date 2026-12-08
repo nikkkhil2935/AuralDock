@@ -27,6 +27,7 @@ final class SignedUpdateController: NSObject {
             updaterDelegate: self, userDriverDelegate: nil)
         controller = updater
         updater.startUpdater()
+        updater.updater.sendsSystemProfile = false
         updater.updater.automaticallyDownloadsUpdates = false
         updater.updater.automaticallyChecksForUpdates = false
         updater.updater.updateCheckInterval = 86400
@@ -56,7 +57,7 @@ final class SignedUpdateController: NSObject {
             channel = next
             if enabled { updater.resetUpdateCycle() }
         }
-        model.publishUpdateStatus(busy ? .busy : updater.canCheckForUpdates ? .ready : .checking)
+        model.publishUpdateStatus(busy ? .busy : updater.sessionInProgress || !updater.canCheckForUpdates ? .checking : .ready)
         #endif
     }
 
@@ -89,9 +90,10 @@ extension SignedUpdateController: SPUUpdaterDelegate {
     func allowedChannels(for updater: SPUUpdater) -> Set<String> { channel.allowedChannels }
     func feedURLString(for updater: SPUUpdater) -> String? { SignedUpdatePolicy.feed }
     func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
-        guard !busy else {
+        // In the pinned SDK, raw value 0 is the explicit user-initiated check.
+        guard !busy, updateCheck.rawValue == 0 || model?.preferences.automaticUpdateChecks == true else {
             throw NSError(domain: "com.auraldock.updates", code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Finish the recording, microphone processing or audio test before checking for updates."])
+                userInfo: [NSLocalizedDescriptionKey: "Automatic checks are disabled or audio work is active. Finish audio work before checking."])
         }
     }
 }

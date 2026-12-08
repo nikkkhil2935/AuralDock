@@ -19,6 +19,7 @@ public enum SignedUpdatePolicy {
               let key = Data(base64Encoded: raw), key.count == 32,
               key.contains(where: { $0 != 0 }),
               values["SURequireSignedFeed"] as? Bool == true,
+              values["SUSignedFeedFailureExpirationInterval"] as? Int == 0,
               values["SUVerifyUpdateBeforeExtraction"] as? Bool == true,
               values["SUAllowsAutomaticUpdates"] as? Bool == false,
               values["SUEnableAutomaticChecks"] as? Bool == false,
