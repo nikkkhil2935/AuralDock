@@ -866,6 +866,18 @@ public final class AuralDockViewModel {
         mutateActiveProfile { $0.duckingRules = rules }
     }
 
+    public func setMonoAudio(_ mono: MonoAudio, for bundleID: String) {
+        guard !bundleID.isEmpty, mono.isValid else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.monoAudio = mono
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
     public func setStereoBalance(_ balance: StereoBalance, for bundleID: String) {
         guard !bundleID.isEmpty, balance.isValid else {
             lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)

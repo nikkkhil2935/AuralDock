@@ -17,7 +17,7 @@ All features are individually scoped and integrated on a cumulative feature-bran
 | 11 | Spatial audio simulation | Source implemented | Adjustable stereo width, low-frequency headphone crossfeed, side-only ambience and presets; native verification pending; no Atmos or head tracking |
 | 12 | Bass enhancement | Source implemented | Per-app bass and sub-bass boosts, adjustable cutoff, presets and linked enhancement limiting; verification pending |
 | 13 | Stereo balance control | Source implemented | Independent per-app channel attenuation, balance slider, hardware balance preserved, smooth transitions; verification pending |
-| 14 | Mono audio mode | Pending | Linked mono downmix with headroom |
+| 14 | Mono audio mode | Source implemented | Weighted mono downmix, left/right to both channels, convex mixing, smooth transitions and per-app persistence; native verification pending |
 | 15 | Estimated hearing protection | Pending | Nonclinical estimate; distinguish digital level from calibrated SPL |
 | 16 | Audio sleep timer | Pending | Cancel, reliable elapsed time and explicit end action |
 | 17 | Audio delay and lip-sync correction | Pending | Bounded preallocated delay and latency reporting |

@@ -30,6 +30,8 @@ bool ad_dsp_set_spatial(ADDSP *dsp, bool enabled, float width, float crossfeed, 
 bool ad_dsp_set_bass(ADDSP *dsp, bool enabled, float frequency, float bassDB, float subDB);
 // Independent attenuation-only channel gains, 0...1. Center is (1,1).
 bool ad_dsp_set_stereo_balance(ADDSP *dsp, float left, float right);
+// 0 stereo, 1 weighted mono, 2 left to both, 3 right to both.
+bool ad_dsp_set_mono(ADDSP *dsp, uint32_t mode, float rightWeight);
 void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames);
 
 // Single producer (audio callback), single consumer (control thread).

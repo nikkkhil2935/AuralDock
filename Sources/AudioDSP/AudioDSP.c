@@ -29,6 +29,10 @@ struct ADDSP {
     _Atomic(uint32_t) spatialTarget;
     _Atomic(uint32_t) bassTarget;
     _Atomic(uint32_t) balanceTarget;
+    _Atomic(uint32_t) monoTarget;
+    // Stereo-to-stereo matrix, row major; identity by default.
+    float monoMatrix[4], monoDestination[4];
+    unsigned monoRampFrames;
     float channelGain[2], channelDestination[2];
     unsigned channelRampFrames;
     double bassLow[2][2], bassSub[2][2];
@@ -67,6 +71,9 @@ ADDSP *ad_dsp_create(double sampleRate) {
     atomic_init(&dsp->spatialTarget, 0);
     atomic_init(&dsp->bassTarget, 0);
     atomic_init(&dsp->balanceTarget, (1000u << 16) | 1000u);
+    atomic_init(&dsp->monoTarget, 0);
+    dsp->monoMatrix[0] = dsp->monoMatrix[3] = 1;
+    dsp->monoDestination[0] = dsp->monoDestination[3] = 1;
     dsp->channelGain[0] = dsp->channelGain[1] = 1;
     dsp->channelDestination[0] = dsp->channelDestination[1] = 1;
     dsp->bassSmooth = 1 - exp(-1 / (sampleRate * 0.025));
@@ -95,7 +102,7 @@ ADDSP *ad_dsp_create(double sampleRate) {
         atomic_init(&dsp->parameters[i], value);
         dsp->current.values[i] = value;
     }
-    if (!atomic_is_lock_free(&dsp->parameters[0]) || !atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version) || !atomic_is_lock_free(&dsp->voiceTarget) || !atomic_is_lock_free(&dsp->normalizationTarget) || !atomic_is_lock_free(&dsp->spatialTarget) || !atomic_is_lock_free(&dsp->bassTarget) || !atomic_is_lock_free(&dsp->balanceTarget)) {
+    if (!atomic_is_lock_free(&dsp->parameters[0]) || !atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version) || !atomic_is_lock_free(&dsp->voiceTarget) || !atomic_is_lock_free(&dsp->normalizationTarget) || !atomic_is_lock_free(&dsp->spatialTarget) || !atomic_is_lock_free(&dsp->bassTarget) || !atomic_is_lock_free(&dsp->balanceTarget) || !atomic_is_lock_free(&dsp->monoTarget)) {
         free(dsp);
         return NULL;
     }
@@ -421,8 +428,49 @@ bool ad_dsp_set_stereo_balance(ADDSP *dsp, float left, float right) {
     return true;
 }
 
+bool ad_dsp_set_mono(ADDSP *dsp, uint32_t mode, float rightWeight) {
+    if (!dsp || mode > 3 || !isfinite(rightWeight) || rightWeight < 0 || rightWeight > 1) return false;
+    uint32_t weight = (uint32_t)lroundf(rightWeight * 1000);
+    atomic_store_explicit(&dsp->monoTarget, (mode << 16) | weight, memory_order_relaxed);
+    return true;
+}
+
+static void read_mono(ADDSP *dsp) {
+    uint32_t packed = atomic_load_explicit(&dsp->monoTarget, memory_order_relaxed);
+    uint32_t mode = packed >> 16;
+    float matrix[4] = {1, 0, 0, 1};
+    if (mode != 0) {
+        float right = mode == 2 ? 0 : mode == 3 ? 1 : (float)(packed & 0xffffu) / 1000;
+        matrix[0] = matrix[2] = 1 - right;
+        matrix[1] = matrix[3] = right;
+    }
+    bool changed = false;
+    for (size_t i = 0; i < 4; ++i) {
+        if (matrix[i] != dsp->monoDestination[i]) changed = true;
+        dsp->monoDestination[i] = matrix[i];
+    }
+    if (changed) dsp->monoRampFrames = dsp->rampFrames;
+}
+
+static void mono_frame(ADDSP *dsp, float x[2]) {
+    if (dsp->monoRampFrames > 0) {
+        for (size_t i = 0; i < 4; ++i)
+            dsp->monoMatrix[i] += (dsp->monoDestination[i] - dsp->monoMatrix[i]) /
+                (float)dsp->monoRampFrames;
+        if (--dsp->monoRampFrames == 0)
+            for (size_t i = 0; i < 4; ++i) dsp->monoMatrix[i] = dsp->monoDestination[i];
+    }
+    if (dsp->monoMatrix[0] == 1 && dsp->monoMatrix[1] == 0 &&
+        dsp->monoMatrix[2] == 0 && dsp->monoMatrix[3] == 1) return;
+    float left = x[0], right = x[1];
+    // Each row is a convex combination, not an unscaled sum. No extra boost.
+    x[0] = left * dsp->monoMatrix[0] + right * dsp->monoMatrix[1];
+    x[1] = left * dsp->monoMatrix[2] + right * dsp->monoMatrix[3];
+}
+
 void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames) {
     read_parameters(dsp);
+    read_mono(dsp);
     uint32_t voice = atomic_load_explicit(&dsp->voiceTarget, memory_order_relaxed);
     uint32_t voiceMode = voice >> 16;
     float voiceStrength = (float)(voice & 0xffff) / 1000;
@@ -487,6 +535,7 @@ void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames)
             stereo[channel] = isfinite(stereo[channel]) ? fminf(64, fmaxf(-64, stereo[channel])) : 0;
         }
         bass_frame(dsp, stereo, bassAlpha, bassGain, subGain);
+        mono_frame(dsp, stereo);
         if (normEnabled || dsp->normBlend != 0) normalize_frame(dsp, stereo, normEnabled, normTarget);
         // Balance follows all content effects and normalization, preventing
         // crossfeed or adaptive leveling from undoing a muted channel.

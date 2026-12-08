@@ -520,6 +520,10 @@ final class AudioIO {
               ad_dsp_set_stereo_balance(dsp, Float(request.stereoBalance.left), Float(request.stereoBalance.right)) else {
             throw BackendError.invalidSettings
         }
+        guard request.monoAudio.isValid,
+              ad_dsp_set_mono(dsp, request.monoAudio.mode.rawValue, Float(request.monoAudio.rightWeight)) else {
+            throw BackendError.invalidSettings
+        }
         ad_dsp_set_boosted_gain(dsp, Float(request.gain))
     }
 
