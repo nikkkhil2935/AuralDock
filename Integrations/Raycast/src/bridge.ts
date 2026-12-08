@@ -20,7 +20,11 @@ export function parseState(v: unknown, now = Date.now()/1000): State {
       !array(v.apps,256,x=>object(x)&&str(x.bundle)&&str(x.name)&&typeof x.percent==="number"&&Number.isInteger(x.percent)&&x.percent>=0&&x.percent<=100&&bool(x.muted)&&bool(x.armed)) ||
       !array(v.devices,256,x=>object(x)&&str(x.uid)&&str(x.name)&&(x.direction==="input"||x.direction==="output")&&bool(x.selected)) ||
       !array(v.profiles,128,x=>object(x)&&str(x.id)&&str(x.name))) throw new Error("AuralDock state is unavailable or stale.");
-  return v as State;
+  const state = v as State;
+  if(new Set(state.apps.map(x=>x.bundle)).size!==state.apps.length ||
+     new Set(state.devices.map(x=>JSON.stringify([x.direction,x.uid]))).size!==state.devices.length ||
+     new Set(state.profiles.map(x=>x.id)).size!==state.profiles.length) throw new Error("Duplicate local state identifiers.");
+  return state;
 }
 export async function readState(): Promise<State> {
   const path=join(homedir(),"Library","Application Support","AuralDock","Raycast","state-v1.json");

@@ -1,4 +1,4 @@
-import { Action, ActionPanel, Form, List, Icon, showToast, Toast } from "@raycast/api";
+import { Action, ActionPanel, Form, List, showToast, Toast } from "@raycast/api";
 import { useEffect, useState } from "react";
 import { readState, request, State, App } from "./bridge";
 
@@ -31,7 +31,7 @@ export default function Command() {
       <Action title="Reload State" onAction={reload}/>
     </ActionPanel>}/> : <>
       <List.Section title="Managed Applications">
-        {state.apps.map(app=><List.Item key={app.bundle} icon={app.muted?Icon.Muted:Icon.Speaker} title={app.name}
+        {state.apps.map(app=><List.Item key={app.bundle} title={app.name}
           subtitle={app.armed?(app.muted?"Muted":"Managed"):"Mixing not enabled"}
           accessories={[{text:app.percent+"%"}]}
           actions={<ActionPanel>

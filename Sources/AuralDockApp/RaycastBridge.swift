@@ -92,6 +92,7 @@ final class RaycastBridge {
         case let .route(direction, uid):
             guard !VirtualDevicePolicy.isOwned(uid), !(model.preferences.hiddenDevices ?? []).contains(uid),
                   let endpoint = snapshot.inventory?.endpoint(uid, for: direction == "input" ? .input : .output) else { return nil }
+            guard endpoint.supports(direction == "input" ? .input : .output) else { return nil }
             return "Switch default \(direction) to \(endpoint.name)?"
         case let .profile(id):
             guard let profile = model.settings.profiles.first(where: { $0.id == id }) else { return nil }
@@ -109,7 +110,7 @@ final class RaycastBridge {
             model.handleDeepLink(URL(string: "auraldock://settings/automation")!)
             return
         }
-        if request == .refresh { publish(model, force: true); return }
+        if request == .refresh { publish(model); return }
         guard !prompting, lastPrompt.map({ $0.duration(to: .now) >= .seconds(2) }) ?? true else { return }
         model.refreshNow()
         // Muting remains available during bypass; other requests do not exit bypass.
@@ -123,7 +124,9 @@ final class RaycastBridge {
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Allow Once")
         NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        let presentedAt = ContinuousClock.now
+        guard alert.runModal() == .alertSecondButtonReturn,
+              presentedAt.duration(to: .now) <= .seconds(60) else { return }
         model.refreshNow()
         guard model.preferences.raycastIntegrationEnabled == true,
               model.snapshot.mode != .bypassed || request == .muteMicrophones,
