@@ -1132,6 +1132,14 @@ public final class AuralDockViewModel {
         }
     }
 
+    public func setExperimentalMixedRates(_ enabled: Bool, for bundleID: String) {
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.experimentalMixedRates = enabled ? true : nil
+            profile.appMixes[bundleID] = mix
+        }
+    }
+
     public func toggleAdditionalAppOutput(_ uid: String, for bundleID: String) {
         mutateActiveProfile { profile in
             var mix = profile.appMixes[bundleID] ?? AppMix()

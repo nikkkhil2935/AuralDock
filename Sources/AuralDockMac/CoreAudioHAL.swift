@@ -58,6 +58,20 @@ enum HAL {
         return value.takeRetainedValue() as String
     }
 
+    static func aggregateComposition(_ id: AudioObjectID) throws -> [String: Any] {
+        var property = address(kAudioAggregateDevicePropertyComposition)
+        var value: Unmanaged<CFDictionary>?
+        var size = UInt32(MemoryLayout.size(ofValue: value))
+        try check(withUnsafeMutablePointer(to: &value) {
+            AudioObjectGetPropertyData(id, &property, 0, nil, &size, $0)
+        })
+        guard size == UInt32(MemoryLayout.size(ofValue: value)), let value,
+              let result = value.takeRetainedValue() as? [String: Any] else {
+            throw BackendError.verificationFailed
+        }
+        return result
+    }
+
     static func ids(_ id: AudioObjectID, _ property: AudioObjectPropertyAddress) throws -> [AudioObjectID] {
         var address = property
         var size: UInt32 = 0

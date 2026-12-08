@@ -895,7 +895,8 @@ public final class AudioBackend {
                                              bassEnhancement: mix.bassEnhancement ?? .off,
                                              stereoBalance: mix.stereoBalance ?? .center, monoAudio: mix.monoAudio ?? .off,
                                              listeningLimit: mix.listeningLimit ?? .off,
-                                             audioDelay: mix.audioDelay ?? .off))
+                                             audioDelay: mix.audioDelay ?? .off,
+                                             experimentalMixedRates: mix.experimentalMixedRates == true))
                 if mixer.health(bundle) == .failed { throw BackendError.verificationFailed }
                 managedOutputs[bundle] = destinations
             } catch {
@@ -903,7 +904,8 @@ public final class AudioBackend {
                 mixer.suspend(bundle)
                 failedApps.insert(bundle)
                 // Fail open only when no mute was requested and the intended route is still the system route.
-                if !mix.muted, !sleepTimerBook.contains(bundle), mix.listeningLimit?.enabled != true, mix.gain > 0, profile.managedGainCeiling > 0,
+                if !(mix.experimentalMixedRates == true && !extraOutputs.isEmpty),
+                   !mix.muted, !sleepTimerBook.contains(bundle), mix.listeningLimit?.enabled != true, mix.gain > 0, profile.managedGainCeiling > 0,
                    profile.softwareMutedOutputs?.contains(uid) != true,
                    profile.softwareOutputLevels?[uid] != 0,
                    !meetingMode || profile.meetingLevels[bundle] != 0,

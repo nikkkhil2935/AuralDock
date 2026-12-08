@@ -141,10 +141,11 @@ public struct AppMix: Codable, Equatable, Sendable {
     public var listeningLimit: ListeningLimit?
     public var audioDelay: AudioDelay?
     public var audioUnitChain: AudioUnitChain?
+    public var experimentalMixedRates: Bool?
 
     public init(gain: Double = 1, muted: Bool = false, outputUID: String? = nil,
                 additionalOutputUIDs: [String]? = nil, boost: GainBoost? = nil, equalizer: Equalizer? = nil,
-                loudnessCompensation: Bool? = nil, voiceClarity: VoiceClarity? = nil, normalization: VolumeNormalization? = nil, spatial: SpatialSimulation? = nil, bassEnhancement: BassEnhancement? = nil, stereoBalance: StereoBalance? = nil, monoAudio: MonoAudio? = nil, listeningLimit: ListeningLimit? = nil, audioDelay: AudioDelay? = nil, audioUnitChain: AudioUnitChain? = nil) {
+                loudnessCompensation: Bool? = nil, voiceClarity: VoiceClarity? = nil, normalization: VolumeNormalization? = nil, spatial: SpatialSimulation? = nil, bassEnhancement: BassEnhancement? = nil, stereoBalance: StereoBalance? = nil, monoAudio: MonoAudio? = nil, listeningLimit: ListeningLimit? = nil, audioDelay: AudioDelay? = nil, audioUnitChain: AudioUnitChain? = nil, experimentalMixedRates: Bool? = nil) {
         self.gain = gain
         self.muted = muted
         self.outputUID = outputUID
@@ -161,6 +162,7 @@ public struct AppMix: Codable, Equatable, Sendable {
         self.listeningLimit = listeningLimit
         self.audioDelay = audioDelay
         self.audioUnitChain = audioUnitChain
+        self.experimentalMixedRates = experimentalMixedRates
     }
 
     public func effectiveGain(ceiling: Double, meetingLevel: Double?) -> Double {

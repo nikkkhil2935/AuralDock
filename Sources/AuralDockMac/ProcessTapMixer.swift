@@ -19,12 +19,20 @@ final class ProcessTapMixer: AudioMixer {
         let outputUIDs = [request.outputUID] + request.additionalOutputUIDs
         let outputs = try outputUIDs.map { try hal.resolve($0, for: .output) }
         let rates = try outputs.map { try TapSession.outputFormat($0).mSampleRate }
-        guard let rate = rates.first, rates.allSatisfy({ $0 == rate }) else { throw BackendError.unsupported }
+        let nominalRates = try outputs.map { try HAL.read($0, HAL.address(kAudioDevicePropertyNominalSampleRate), initial: Float64(0)) }
+        let plan = try MixedRateRoutingPlan(outputUIDs: outputUIDs, streamRates: rates,
+                                           nominalRates: nominalRates, optedIn: request.experimentalMixedRates)
+        let rate = plan.primaryRate
         let old = sessions[request.bundleID]
         let sourceIDs = processes.map(\.id)
         let identities = processes.map(\.pid)
+        // Do not silently recreate an active mixed-rate route after hardware renegotiates.
+        if let old, old.plan.requiresConversion, old.outputUIDs == outputUIDs, old.plan != plan {
+            old.pause()
+            throw BackendError.verificationFailed
+        }
         if let old, old.sourceIDs == sourceIDs, old.identities == identities, old.outputs == outputs,
-           old.outputUIDs == outputUIDs, old.rate == rate,
+           old.outputUIDs == outputUIDs, old.plan == plan,
            !old.isFailed {
             do { try old.update(request); lastFailedSamples.removeValue(forKey: request.bundleID) }
             catch { if let sample = old.healthSample { lastFailedSamples[request.bundleID] = sample }; throw error }
@@ -52,7 +60,7 @@ final class ProcessTapMixer: AudioMixer {
         }
         old?.pause()
         let next = TapSession(outputs: outputs, outputUIDs: outputUIDs, sourceIDs: sourceIDs,
-                              identities: identities, rate: rate)
+                              identities: identities, plan: plan)
         do {
             try next.open(request)
             if let old {
@@ -134,6 +142,7 @@ private final class TapSession {
     let sourceIDs: [AudioObjectID]
     let identities: [Int32]
     let rate: Double
+    let plan: MixedRateRoutingPlan
     private var tap = AudioObjectID(kAudioObjectUnknown)
     private var aggregate = AudioObjectID(kAudioObjectUnknown)
     private var io: AudioIO?
@@ -148,12 +157,13 @@ private final class TapSession {
                          delay: configured?.audioDelay.milliseconds ?? 0, watchdog: watchdogTriggered)
     }
 
-    init(outputs: [AudioObjectID], outputUIDs: [String], sourceIDs: [AudioObjectID], identities: [Int32], rate: Double) {
+    init(outputs: [AudioObjectID], outputUIDs: [String], sourceIDs: [AudioObjectID], identities: [Int32], plan: MixedRateRoutingPlan) {
         self.outputs = outputs
         self.outputUIDs = outputUIDs
         self.sourceIDs = sourceIDs
         self.identities = identities
-        self.rate = rate
+        self.rate = plan.primaryRate
+        self.plan = plan
     }
 
     static func outputFormat(_ output: AudioObjectID) throws -> AudioStreamBasicDescription {
@@ -198,7 +208,8 @@ private final class TapSession {
         try HAL.check(AudioHardwareCreateProcessTap(description, &tap))
         let tapUID = try HAL.string(tap, kAudioTapPropertyUID)
         let tapFormat = try HAL.floatFormat(tap, kAudioTapPropertyFormat)
-        guard tapFormat.mChannelsPerFrame == 2, tapFormat.mSampleRate == rate else {
+        guard tapFormat.mChannelsPerFrame == 2,
+              (plan.requiresConversion || MixedRateRoutingPlan.sameRate(tapFormat.mSampleRate, rate)) else {
             throw BackendError.unsupported
         }
         let configuration: [String: Any] = [
@@ -222,16 +233,56 @@ private final class TapSession {
             let format = try HAL.floatFormat(stream, kAudioStreamPropertyVirtualFormat)
             guard format.mChannelsPerFrame == 2, format.mSampleRate == rate else { throw BackendError.unsupported }
         }
+        if plan.requiresConversion { try verifyMixedRateNegotiation() }
         let io = try AudioIO(device: aggregate, rate: rate, mode: 0, outputCount: UInt32(outputs.count))
         self.io = io
         try io.install()
         try io.setParameters(request)
         try io.start()
+        if plan.requiresConversion { try verifyMixedRateNegotiation() }
         configured = request
+    }
+
+    /// Verify the common callback domain and negotiated composition before
+    /// enabling rendering. Core Audio owns the SRC and drift compensation.
+    private func verifyMixedRateNegotiation() throws {
+        let composition = try HAL.aggregateComposition(aggregate)
+        guard let primary = composition[kAudioAggregateDeviceMainSubDeviceKey] as? String,
+              let list = composition[kAudioAggregateDeviceSubDeviceListKey] as? [[String: Any]],
+              let tapList = composition[kAudioAggregateDeviceTapListKey] as? [[String: Any]],
+              tapList.count == 1,
+              let tapDrift = tapList[0][kAudioSubTapDriftCompensationKey] as? NSNumber,
+              tapDrift.boolValue else { throw BackendError.verificationFailed }
+        var flags: [String: Bool] = [:]
+        for row in list {
+            guard let uid = row[kAudioSubDeviceUIDKey] as? String, flags[uid] == nil else {
+                throw BackendError.verificationFailed
+            }
+            // A missing drift key on the primary is equivalent to disabled.
+            if let flag = row[kAudioSubDeviceDriftCompensationKey] as? NSNumber {
+                flags[uid] = flag.boolValue
+            } else if uid == primary { flags[uid] = false }
+            else { throw BackendError.verificationFailed }
+        }
+        let currentRates = try self.outputs.map { try HAL.read($0, HAL.address(kAudioDevicePropertyNominalSampleRate), initial: Float64(0)) }
+        let currentStreams = try self.outputs.map { try Self.outputFormat($0).mSampleRate }
+        let aggregateRate = try HAL.read(aggregate, HAL.address(kAudioDevicePropertyNominalSampleRate), initial: Float64(0))
+        let ins = try HAL.streams(aggregate, kAudioObjectPropertyScopeInput)
+        let outs = try HAL.streams(aggregate, kAudioObjectPropertyScopeOutput)
+        let formats = try (ins + outs).map { try HAL.floatFormat($0, kAudioStreamPropertyVirtualFormat) }
+        guard ins.count == 1, outs.count == outputUIDs.count,
+              formats.allSatisfy({ $0.mChannelsPerFrame == 2 }),
+              plan.accepts(primaryUID: primary, driftFlags: flags, aggregateRate: aggregateRate,
+                           callbackRates: formats.map(\.mSampleRate), physicalRates: currentRates,
+                           physicalStreamRates: currentStreams) else { throw BackendError.verificationFailed }
     }
 
     func update(_ request: MixerRequest) throws {
         guard let io, !isFailed else { throw BackendError.verificationFailed }
+        if plan.requiresConversion {
+            do { try verifyMixedRateNegotiation() }
+            catch { pause(); throw error }
+        }
         let frames = io.frames
         if !started || frames != lastFrameCount {
             lastFrameCount = frames

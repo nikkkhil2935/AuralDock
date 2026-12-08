@@ -33,6 +33,6 @@ All features are individually scoped and integrated on a cumulative feature-bran
 | 27 | Preset import and export | Source implemented | Versioned portable profiles and EQ library, JSON backup/restore as new copies, bounded validation, preview and explicit import; native verification pending |
 | 28 | Audio engine health monitoring | Source implemented | Session callback/format/timestamp/budget counters, watchdog context, route availability and sanitized report; native performance and recovery verification pending |
 | 29 | Audio utility conflict detection | Source implemented | Read-only bounded device ownership scan, known running utilities, virtual routes and feedback-risk observations, local troubleshooting; native verification pending |
-| 30 | Mixed-sample-rate multi-device routing | Pending | Resampling, independent clock drift, channel mapping and disconnect safety |
+| 30 | Mixed-sample-rate multi-device routing | Partial | Opt-in Core Audio aggregate resampling negotiation, verified rate/clock composition, stereo format checks and route safety; native support, independent fallback and latency validation pending |
 
 Companion feature docs: smart-audio-notch.md, voice-clarity.md, volume-normalization.md.

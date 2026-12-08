@@ -897,6 +897,14 @@ struct MixerTabView: View {
                         }
                     }
 
+                    if !(row.mix.additionalOutputUIDs ?? []).isEmpty {
+                        Toggle("Experimental mixed-rate routing", isOn: Binding(
+                            get: { row.mix.experimentalMixedRates == true },
+                            set: { viewModel.setExperimentalMixedRates($0, for: bundleID) }
+                        )).font(.caption)
+                        Text("Uses Core Audio aggregate-device synchronization if the OS negotiates one common callback format. Hardware rates may change during aggregate negotiation. Unsupported routes are stopped or rejected. Actual output alignment is not guaranteed.")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
                     VoiceClarityControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
                     NormalizationControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
                     SpatialSimulationControls(viewModel: viewModel, bundleID: bundleID, appName: row.displayName)
