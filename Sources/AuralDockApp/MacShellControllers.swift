@@ -428,6 +428,7 @@ final class NotchPanelController: NSObject {
     func setExpanded(_ expanded: Bool, animated: Bool = true) {
         guard isExpanded != expanded else { return }
         panelState.expanded = expanded
+        if !expanded { panelState.fullControls = false }
         rebuildPanelFrame(animated: animated)
         if expanded {
             outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
@@ -495,6 +496,11 @@ final class NotchPanelController: NSObject {
                 viewModel: viewModel,
                 panelState: panelState,
                 onSetExpanded: { [weak self] next in self?.setExpanded(next) },
+                onSetFullControls: { [weak self] next in
+                    guard let self, self.panelState.fullControls != next else { return }
+                    self.panelState.fullControls = next
+                    self.rebuildPanelFrame(animated: true)
+                },
                 onHoverChanged: { [weak self] hovering in
                     self?.handleHover(hovering)
                 },
@@ -525,7 +531,8 @@ final class NotchPanelController: NSObject {
         guard let panel, let screen = notchScreen() else { return }
         let notchHeight = max(30, screen.safeAreaInsets.top)
         let width: CGFloat = isExpanded ? AuralTokens.notchExpandedWidth : 300
-        let height: CGFloat = isExpanded ? min(660, screen.frame.height - notchHeight - 12) : 36
+        let expandedHeight: CGFloat = panelState.fullControls ? 660 : 430
+        let height: CGFloat = isExpanded ? min(expandedHeight, screen.frame.height - notchHeight - 12) : 36
         let x = screen.frame.midX - width / 2
         // Both states remain below the physical camera housing.
         let y = screen.frame.maxY - notchHeight - height

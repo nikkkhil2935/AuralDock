@@ -89,7 +89,7 @@ struct SmartNotchDeck: View {
                 ), in: 0...1)
                 .disabled(output?.canSetVolume != true || output?.volume == nil)
                 .accessibilityLabel("Output volume")
-                Text(output?.volume.map { "\(Int((min(1, max(0, $0)) * 100).rounded()))%" } ?? "N/A")
+                Text(output?.volume.flatMap { $0.isFinite ? $0 : nil }.map { "\(Int((min(1, max(0, $0)) * 100).rounded()))%" } ?? "N/A")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .frame(width: 42, alignment: .trailing)

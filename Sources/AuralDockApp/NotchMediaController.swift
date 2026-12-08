@@ -123,13 +123,13 @@ final class NotchMediaController {
     private(set) var hasUnavailablePlayer = false
     private(set) var isBusy = false
 
-    func reset() {
+    func reset(clearUnavailable: Bool) {
         generation += 1
-        unavailable = []
+        if clearUnavailable { unavailable = [] }
         provider = nil
         track = nil
         artwork = nil
-        hasUnavailablePlayer = false
+        hasUnavailablePlayer = !unavailable.isEmpty
         isBusy = false
     }
 

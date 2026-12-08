@@ -9,8 +9,10 @@ import AuralDockPresentation
 final class NotchPanelState {
     var expanded = false
     var visible = false
+    var fullControls = false
 }
 
+@MainActor
 struct NotchHostView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -20,10 +22,12 @@ struct NotchHostView: View {
     @State private var peaks: [Double] = []
     @State private var output: OutputControls?
     @State private var micMuted: Bool?
-    @State private var showFullPanel = false
+    @State private var sampledOutputUID: String?
+    @State private var sampledInputUID: String?
     private var isExpanded: Bool { panelState.expanded }
     private var mediaActive: Bool { panelState.visible && viewModel.preferences.smartNotchMediaEnabled == true }
     let onSetExpanded: (Bool) -> Void
+    let onSetFullControls: (Bool) -> Void
     let onHoverChanged: (Bool) -> Void
     let onOpenSettings: (SettingsSection) -> Void
     let onQuit: () -> Void
@@ -36,10 +40,10 @@ struct NotchHostView: View {
             if isExpanded {
                 VStack(spacing: 0) {
                     HStack {
-                        Button("Audio") { showFullPanel = false }
-                            .buttonStyle(.bordered).tint(showFullPanel ? Color.secondary : Color.accentColor)
-                        Button("Full controls") { showFullPanel = true }
-                            .buttonStyle(.bordered).tint(showFullPanel ? Color.accentColor : Color.secondary)
+                        Button("Audio") { onSetFullControls(false) }
+                            .buttonStyle(.bordered).tint(panelState.fullControls ? Color.secondary : Color.accentColor)
+                        Button("Full controls") { onSetFullControls(true) }
+                            .buttonStyle(.bordered).tint(panelState.fullControls ? Color.accentColor : Color.secondary)
                         Spacer()
                         Button { onOpenSettings(.notch) } label: { Image(systemName: "gearshape") }
                             .buttonStyle(.borderless)
@@ -47,12 +51,13 @@ struct NotchHostView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
-                    if showFullPanel {
+                    if panelState.fullControls {
                         MainPanelView(viewModel: viewModel, isNotchHosted: true,
                                       onOpenSettings: onOpenSettings, onClose: { onSetExpanded(false) }, onQuit: onQuit)
                     } else {
                         SmartNotchDeck(viewModel: viewModel, media: media, peaks: peaks,
-                                       output: output, micMuted: micMuted,
+                                       output: sampledOutputUID == viewModel.currentOutputEndpoint?.id ? output : nil,
+                                       micMuted: sampledInputUID == viewModel.currentInputEndpoint?.id ? micMuted : nil,
                                        onOpenSettings: { onOpenSettings(.notch) })
                         Spacer(minLength: 0)
                     }
@@ -85,11 +90,11 @@ struct NotchHostView: View {
         .shadow(color: Color.black.opacity(0.24), radius: isExpanded ? 18 : 8, y: 4)
         .onHover(perform: onHoverChanged)
         .onExitCommand { onSetExpanded(false) }
-        .onChange(of: panelState.expanded) { _, expanded in
-            if !expanded { showFullPanel = false }
+        .onChange(of: viewModel.preferences.smartNotchMediaEnabled) { _, _ in
+            media.reset(clearUnavailable: true)
         }
         .task(id: mediaActive) {
-            media.reset()
+            media.reset(clearUnavailable: false)
             guard mediaActive else { return }
             while !Task.isCancelled {
                 await media.poll()
@@ -100,6 +105,8 @@ struct NotchHostView: View {
             peaks = []
             output = nil
             micMuted = nil
+            sampledOutputUID = nil
+            sampledInputUID = nil
             guard panelState.visible else { return }
             var cycle = 0
             while !Task.isCancelled {
@@ -113,8 +120,12 @@ struct NotchHostView: View {
                     peaks = Array((peaks + [level]).suffix(9))
                 } else { peaks = [] }
                 if cycle % 4 == 0 {
-                    output = viewModel.currentOutputEndpoint.flatMap { try? viewModel.backend.outputControls(on: $0.id) }
-                    micMuted = viewModel.currentInputEndpoint.flatMap { viewModel.backend.observedInputMute(on: $0.id) }
+                    let out = viewModel.currentOutputEndpoint
+                    let input = viewModel.currentInputEndpoint
+                    output = out.flatMap { try? viewModel.backend.outputControls(on: $0.id) }
+                    micMuted = input.flatMap { viewModel.backend.observedInputMute(on: $0.id) }
+                    sampledOutputUID = out?.id
+                    sampledInputUID = input?.id
                 }
                 cycle = (cycle + 1) % 4
                 do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
