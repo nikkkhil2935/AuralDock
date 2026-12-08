@@ -93,6 +93,7 @@ public struct MixerRequest: Equatable, Sendable {
     public var bassEnhancement: BassEnhancement = .off
     public var stereoBalance: StereoBalance = .center
     public var monoAudio: MonoAudio = .off
+    public var listeningLimit: ListeningLimit = .off
 }
 
 public enum MixerHealth: String, Sendable {
@@ -107,6 +108,7 @@ public protocol AudioMixer: AnyObject {
     func releaseAll() throws
     func health(_ bundleID: String) -> MixerHealth?
     func playbackPeak(_ bundleID: String) -> Double?
+    func listeningMeter(_ bundleID: String) -> ListeningMeterSample?
     var recordingStatus: PlaybackRecordingStatus? { get }
     func startRecording(_ bundleID: String) throws
     func stopRecording()
@@ -115,6 +117,7 @@ public protocol AudioMixer: AnyObject {
 
 public extension AudioMixer {
     func playbackPeak(_ bundleID: String) -> Double? { nil }
+    func listeningMeter(_ bundleID: String) -> ListeningMeterSample? { nil }
     var recordingStatus: PlaybackRecordingStatus? { nil }
     func startRecording(_ bundleID: String) throws { throw BackendError.unsupported }
     func stopRecording() {}

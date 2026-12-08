@@ -30,6 +30,9 @@ struct ADDSP {
     _Atomic(uint32_t) bassTarget;
     _Atomic(uint32_t) balanceTarget;
     _Atomic(uint32_t) monoTarget;
+    _Atomic(uint32_t) listeningTarget;
+    _Atomic(uint64_t) listeningVersion, listeningFrames, listeningActive, listeningLimited, listeningEnergy;
+    _Atomic(float) listeningPeak;
     // Stereo-to-stereo matrix, row major; identity by default.
     float monoMatrix[4], monoDestination[4];
     unsigned monoRampFrames;
@@ -72,6 +75,13 @@ ADDSP *ad_dsp_create(double sampleRate) {
     atomic_init(&dsp->bassTarget, 0);
     atomic_init(&dsp->balanceTarget, (1000u << 16) | 1000u);
     atomic_init(&dsp->monoTarget, 0);
+    atomic_init(&dsp->listeningTarget, 0);
+    atomic_init(&dsp->listeningVersion, 0);
+    atomic_init(&dsp->listeningFrames, 0);
+    atomic_init(&dsp->listeningActive, 0);
+    atomic_init(&dsp->listeningLimited, 0);
+    atomic_init(&dsp->listeningEnergy, 0);
+    atomic_init(&dsp->listeningPeak, 0);
     dsp->monoMatrix[0] = dsp->monoMatrix[3] = 1;
     dsp->monoDestination[0] = dsp->monoDestination[3] = 1;
     dsp->channelGain[0] = dsp->channelGain[1] = 1;
@@ -102,7 +112,7 @@ ADDSP *ad_dsp_create(double sampleRate) {
         atomic_init(&dsp->parameters[i], value);
         dsp->current.values[i] = value;
     }
-    if (!atomic_is_lock_free(&dsp->parameters[0]) || !atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version) || !atomic_is_lock_free(&dsp->voiceTarget) || !atomic_is_lock_free(&dsp->normalizationTarget) || !atomic_is_lock_free(&dsp->spatialTarget) || !atomic_is_lock_free(&dsp->bassTarget) || !atomic_is_lock_free(&dsp->balanceTarget) || !atomic_is_lock_free(&dsp->monoTarget)) {
+    if (!atomic_is_lock_free(&dsp->parameters[0]) || !atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version) || !atomic_is_lock_free(&dsp->voiceTarget) || !atomic_is_lock_free(&dsp->normalizationTarget) || !atomic_is_lock_free(&dsp->spatialTarget) || !atomic_is_lock_free(&dsp->bassTarget) || !atomic_is_lock_free(&dsp->balanceTarget) || !atomic_is_lock_free(&dsp->monoTarget) || !atomic_is_lock_free(&dsp->listeningTarget) || !atomic_is_lock_free(&dsp->listeningVersion) || !atomic_is_lock_free(&dsp->listeningFrames) || !atomic_is_lock_free(&dsp->listeningActive) || !atomic_is_lock_free(&dsp->listeningLimited) || !atomic_is_lock_free(&dsp->listeningEnergy) || !atomic_is_lock_free(&dsp->listeningPeak)) {
         free(dsp);
         return NULL;
     }
@@ -468,9 +478,41 @@ static void mono_frame(ADDSP *dsp, float x[2]) {
     x[1] = left * dsp->monoMatrix[2] + right * dsp->monoMatrix[3];
 }
 
+bool ad_dsp_set_listening_limit(ADDSP *dsp, bool enabled, float peakDBFS) {
+    if (!dsp || !isfinite(peakDBFS) || peakDBFS < -30 || peakDBFS > -3) return false;
+    uint32_t packed = enabled ? (1u << 31) | (uint32_t)lroundf((peakDBFS + 30) * 100) : 0;
+    atomic_store_explicit(&dsp->listeningTarget, packed, memory_order_relaxed);
+    return true;
+}
+
+// Consistent snapshot of block-level counters. The reader may retry; the
+// real-time writer never waits, allocates, or touches a file.
+bool ad_dsp_listening_meter(ADDSP *dsp, ADListeningMeter *meter) {
+    if (!dsp || !meter || !(atomic_load(&dsp->listeningTarget) & (1u << 31))) return false;
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+        uint64_t before = atomic_load(&dsp->listeningVersion);
+        if (before & 1u) continue;
+        ADListeningMeter value = {
+            atomic_load(&dsp->listeningFrames), atomic_load(&dsp->listeningActive),
+            atomic_load(&dsp->listeningLimited), atomic_load(&dsp->listeningEnergy),
+            atomic_load(&dsp->listeningPeak)
+        };
+        if (before == atomic_load(&dsp->listeningVersion)) {
+            *meter = value; return true;
+        }
+    }
+    return false;
+}
+
 void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames) {
     read_parameters(dsp);
     read_mono(dsp);
+    uint32_t listening = atomic_load_explicit(&dsp->listeningTarget, memory_order_relaxed);
+    bool listeningEnabled = (listening & (1u << 31)) != 0;
+    float ceiling = listeningEnabled ? powf(10, ((float)(listening & 0xffffu) / 100 - 30) / 20) : 1;
+    uint64_t activeFrames = 0, limitedFrames = 0;
+    double energy = 0;
+    float blockPeak = 0;
     uint32_t voice = atomic_load_explicit(&dsp->voiceTarget, memory_order_relaxed);
     uint32_t voiceMode = voice >> 16;
     float voiceStrength = (float)(voice & 0xffff) / 1000;
@@ -553,12 +595,30 @@ void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames)
         stereo[0] *= dsp->gain;
         stereo[1] *= dsp->gain;
         float peak = fmaxf(fabsf(stereo[0]), fabsf(stereo[1]));
-        float allowed = peak > 1 ? 1 / peak : 1;
+        float allowed = peak > ceiling ? ceiling / peak : 1;
+        if (listeningEnabled && peak > ceiling) ++limitedFrames;
         if (allowed < dsp->limiterGain) dsp->limiterGain = allowed;
         else dsp->limiterGain += (allowed - dsp->limiterGain) * dsp->limiterRelease;
         for (size_t channel = 0; channel < 2; ++channel) {
-            output[frame * 2 + channel] = fmaxf(-1, fminf(1, stereo[channel] * dsp->limiterGain));
+            output[frame * 2 + channel] = fmaxf(-ceiling, fminf(ceiling, stereo[channel] * dsp->limiterGain));
+        }
+        if (listeningEnabled) {
+            float l = output[frame * 2], r = output[frame * 2 + 1];
+            float currentPeak = fmaxf(fabsf(l), fabsf(r));
+            blockPeak = fmaxf(blockPeak, currentPeak);
+            // A digital activity threshold, not an audible/SPL threshold.
+            if (currentPeak >= 0.001f) ++activeFrames;
+            energy += 0.5 * ((double)l * l + (double)r * r);
         }
         if (dsp->blendFrames > 0 && --dsp->blendFrames == 0) dsp->current = dsp->next;
+    }
+    if (listeningEnabled && frames) {
+        atomic_fetch_add(&dsp->listeningVersion, 1);
+        atomic_fetch_add(&dsp->listeningFrames, frames);
+        atomic_fetch_add(&dsp->listeningActive, activeFrames);
+        atomic_fetch_add(&dsp->listeningLimited, limitedFrames);
+        atomic_fetch_add(&dsp->listeningEnergy, (uint64_t)llround(energy * 1000000));
+        atomic_store(&dsp->listeningPeak, blockPeak);
+        atomic_fetch_add(&dsp->listeningVersion, 1);
     }
 }

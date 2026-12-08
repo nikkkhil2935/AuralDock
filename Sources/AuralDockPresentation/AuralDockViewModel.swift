@@ -292,6 +292,7 @@ public final class AuralDockViewModel {
         snapshot = next
         recordingStatus = backend.recordingStatus
         microphoneNoiseStatus = backend.microphoneNoiseStatus
+        updateListeningHistory(next)
         preflight = next.preflight
         incidents = backend.store.incidents(at: clock()).reversed()
         if let selected = selectedControlOutputUID,
@@ -864,6 +865,43 @@ public final class AuralDockViewModel {
             return
         }
         mutateActiveProfile { $0.duckingRules = rules }
+    }
+
+    public private(set) var listeningHistory = ListeningHistory()
+    private var lastListeningWarning: Date?
+
+    private func updateListeningHistory(_ next: BackendSnapshot) {
+        let enabled = Set(next.profile.appMixes.filter { $0.value.listeningLimit?.enabled == true }.map(\.key))
+        listeningHistory.retain(enabled)
+        guard next.mode != .bypassed else { listeningHistory.disconnect(); return }
+        for bundle in enabled.sorted() {
+            let sample = backend.managedListeningMeter(for: bundle)
+            if listeningHistory.observe(sample, for: bundle) {
+                let now = clock()
+                if lastListeningWarning.map({ now.timeIntervalSince($0) >= 60 || now < $0 }) ?? true {
+                    lastListeningWarning = now
+                    showToast(title: "Digital audio ceiling engaged", detail: "Managed playback was attenuated. This does not measure acoustic exposure.")
+                }
+            }
+        }
+    }
+
+    public func resetListeningHistory() {
+        listeningHistory.reset()
+        lastListeningWarning = nil
+        refreshNow()
+    }
+
+    public func setListeningLimit(_ limit: ListeningLimit, for bundleID: String) {
+        guard !bundleID.isEmpty, limit.isValid else {
+            lastError = DiagnosticsCopy.message(for: BackendError.invalidSettings)
+            return
+        }
+        mutateActiveProfile { profile in
+            var mix = profile.appMixes[bundleID] ?? AppMix()
+            mix.listeningLimit = limit
+            profile.appMixes[bundleID] = mix
+        }
     }
 
     public func setMonoAudio(_ mono: MonoAudio, for bundleID: String) {

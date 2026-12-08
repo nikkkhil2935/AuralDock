@@ -412,6 +412,7 @@ struct SettingsWindowView: View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
             MicrophoneNoiseControls(viewModel: viewModel)
             VoiceClaritySettings(viewModel: viewModel)
+            ListeningHistoryCard(viewModel: viewModel)
             if !viewModel.outputDevices.isEmpty {
                 Picker("Output Device", selection: $selectedEQOutputUID) {
                     ForEach(viewModel.outputDevices) { device in

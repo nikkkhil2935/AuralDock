@@ -124,6 +124,12 @@ public final class AudioBackend {
     }
 
     /// Read only existing managed taps; never arm audio capture for the notch.
+    public func managedListeningMeter(for bundleID: String) -> ListeningMeterSample? {
+        guard mode != .bypassed, profile.appMixes[bundleID]?.listeningLimit?.enabled == true,
+              !failedApps.contains(bundleID), mixer?.health(bundleID) == .rendering else { return nil }
+        return mixer?.listeningMeter(bundleID)
+    }
+
     public func managedPlaybackPeak(for bundleID: String) -> Double? {
         guard mode != .bypassed, !failedApps.contains(bundleID),
               mixer?.health(bundleID) == .rendering,
@@ -756,14 +762,15 @@ public final class AudioBackend {
                                              equalizer: equalizer, voiceClarity: mix.voiceClarity ?? .off,
                                              normalization: mix.normalization ?? .off, spatial: mix.spatial ?? .off,
                                              bassEnhancement: mix.bassEnhancement ?? .off,
-                                             stereoBalance: mix.stereoBalance ?? .center, monoAudio: mix.monoAudio ?? .off))
+                                             stereoBalance: mix.stereoBalance ?? .center, monoAudio: mix.monoAudio ?? .off,
+                                             listeningLimit: mix.listeningLimit ?? .off))
                 if mixer.health(bundle) == .failed { throw BackendError.verificationFailed }
                 managedOutputs[bundle] = destinations
             } catch {
                 mixer.suspend(bundle)
                 failedApps.insert(bundle)
                 // Fail open only when no mute was requested and the intended route is still the system route.
-                if !mix.muted, mix.gain > 0, profile.managedGainCeiling > 0,
+                if !mix.muted, mix.listeningLimit?.enabled != true, mix.gain > 0, profile.managedGainCeiling > 0,
                    profile.softwareMutedOutputs?.contains(uid) != true,
                    profile.softwareOutputLevels?[uid] != 0,
                    !meetingMode || profile.meetingLevels[bundle] != 0,

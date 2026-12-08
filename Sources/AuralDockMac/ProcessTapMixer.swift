@@ -108,6 +108,7 @@ final class ProcessTapMixer: AudioMixer {
 
     func health(_ bundleID: String) -> MixerHealth? { sessions[bundleID]?.health }
     func playbackPeak(_ bundleID: String) -> Double? { sessions[bundleID]?.playbackPeak }
+    func listeningMeter(_ bundleID: String) -> ListeningMeterSample? { sessions[bundleID]?.listeningMeter }
 
     private func drainRetiring() throws {
         retiring = retiring.filter { session in
@@ -120,6 +121,7 @@ final class ProcessTapMixer: AudioMixer {
 
 @MainActor
 private final class TapSession {
+    private let listeningSessionID = UUID()
     let outputs: [AudioObjectID]
     let outputUIDs: [String]
     let sourceIDs: [AudioObjectID]
@@ -158,6 +160,11 @@ private final class TapSession {
 
     var hasRendered: Bool { (io?.frames ?? 0) > 0 }
     var isFailed: Bool { closing || io?.failed == true }
+
+    var listeningMeter: ListeningMeterSample? {
+        guard health == .rendering else { return nil }
+        return io?.listeningMeter(sessionID: listeningSessionID, rate: rate)
+    }
 
     var playbackPeak: Double? {
         guard health == .rendering, let io, !io.failed else { return nil }
@@ -222,7 +229,7 @@ private final class TapSession {
             throw BackendError.verificationFailed
         }
         if configured?.gain != request.gain || configured?.equalizer != request.equalizer ||
-            configured?.voiceClarity != request.voiceClarity || configured?.normalization != request.normalization || configured?.spatial != request.spatial || configured?.bassEnhancement != request.bassEnhancement || configured?.stereoBalance != request.stereoBalance || configured?.monoAudio != request.monoAudio {
+            configured?.voiceClarity != request.voiceClarity || configured?.normalization != request.normalization || configured?.spatial != request.spatial || configured?.bassEnhancement != request.bassEnhancement || configured?.stereoBalance != request.stereoBalance || configured?.monoAudio != request.monoAudio || configured?.listeningLimit != request.listeningLimit {
             try io.setParameters(request)
         }
         configured = request

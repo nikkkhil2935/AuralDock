@@ -470,6 +470,14 @@ final class AudioIO {
     var failed: Bool { ad_io_failed(io) }
     var frames: UInt64 { ad_io_frames(io) }
     var peak: Float { ad_io_peak(io) }
+    func listeningMeter(sessionID: UUID, rate: Double) -> ListeningMeterSample? {
+        guard !released, enabled, !failed, let dsp = ad_io_dsp(io) else { return nil }
+        var meter = ADListeningMeter(frames: 0, activeFrames: 0, limitedFrames: 0, energyMicrounits: 0, blockPeak: 0)
+        guard ad_dsp_listening_meter(dsp, &meter) else { return nil }
+        return ListeningMeterSample(sessionID: sessionID, rate: rate, frames: meter.frames,
+                                    activeFrames: meter.activeFrames, limitedFrames: meter.limitedFrames,
+                                    energyMicrounits: meter.energyMicrounits, blockPeak: Double(meter.blockPeak))
+    }
     var recordingRing: OpaquePointer? { released ? nil : ad_io_recording(io) }
     var enabled: Bool = false {
         didSet { if !released { ad_io_enable(io, enabled) } }
@@ -524,6 +532,9 @@ final class AudioIO {
               ad_dsp_set_mono(dsp, request.monoAudio.mode.rawValue, Float(request.monoAudio.rightWeight)) else {
             throw BackendError.invalidSettings
         }
+        guard request.listeningLimit.isValid,
+              ad_dsp_set_listening_limit(dsp, request.listeningLimit.enabled,
+                                        Float(request.listeningLimit.peakDBFS)) else { throw BackendError.invalidSettings }
         ad_dsp_set_boosted_gain(dsp, Float(request.gain))
     }
 

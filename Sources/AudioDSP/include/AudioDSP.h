@@ -32,6 +32,13 @@ bool ad_dsp_set_bass(ADDSP *dsp, bool enabled, float frequency, float bassDB, fl
 bool ad_dsp_set_stereo_balance(ADDSP *dsp, float left, float right);
 // 0 stereo, 1 weighted mono, 2 left to both, 3 right to both.
 bool ad_dsp_set_mono(ADDSP *dsp, uint32_t mode, float rightWeight);
+// Optional digital sample-peak ceiling; not an acoustic SPL limit.
+typedef struct {
+    uint64_t frames, activeFrames, limitedFrames, energyMicrounits;
+    float blockPeak;
+} ADListeningMeter;
+bool ad_dsp_set_listening_limit(ADDSP *dsp, bool enabled, float peakDBFS);
+bool ad_dsp_listening_meter(ADDSP *dsp, ADListeningMeter *meter);
 void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames);
 
 // Single producer (audio callback), single consumer (control thread).

@@ -18,7 +18,7 @@ All features are individually scoped and integrated on a cumulative feature-bran
 | 12 | Bass enhancement | Source implemented | Per-app bass and sub-bass boosts, adjustable cutoff, presets and linked enhancement limiting; verification pending |
 | 13 | Stereo balance control | Source implemented | Independent per-app channel attenuation, balance slider, hardware balance preserved, smooth transitions; verification pending |
 | 14 | Mono audio mode | Source implemented | Weighted mono downmix, left/right to both channels, convex mixing, smooth transitions and per-app persistence; native verification pending |
-| 15 | Estimated hearing protection | Pending | Nonclinical estimate; distinguish digital level from calibrated SPL |
+| 15 | Estimated hearing protection | Source implemented (digital only) | Opt-in sample-peak ceiling, per-app digital activity/RMS and session history, attenuation warning; no SPL/dose estimate without calibration |
 | 16 | Audio sleep timer | Pending | Cancel, reliable elapsed time and explicit end action |
 | 17 | Audio delay and lip-sync correction | Pending | Bounded preallocated delay and latency reporting |
 | 18 | AirPods battery indicator | Pending | Public supported source or explicitly unavailable; no fake reading |
