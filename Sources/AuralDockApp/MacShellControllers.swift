@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .mute: return model.toggleDefaultOutputMute()
         }
     }
+    private let batteryMonitor = AirPodsBatteryMonitor()
     private var isShuttingDown = false
     private var appliedAppearance: AppearanceChoice?
 
@@ -49,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 SystemSettingsOpener.openMicrophonePrivacy()
             }
             self.viewModel = model
+            model.onAirPodsBatteryRefresh = { [weak self] in self?.batteryMonitor.refreshNow() }
 
             let coordinator = WindowCoordinator(
                 viewModel: model,
@@ -101,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isShuttingDown = true
         do {
             try viewModel.shutdown()
+            batteryMonitor.stop()
             shortcutManager.unregisterAll()
             mediaKeys.update(enabled: false)
             return .terminateNow
@@ -117,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return .terminateCancel
             }
             isShuttingDown = true
+            batteryMonitor.stop()
             shortcutManager.unregisterAll()
             mediaKeys.update(enabled: false)
             return .terminateNow
@@ -157,6 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func syncPresentedSurfaces() {
         guard let viewModel else { return }
+        batteryMonitor.update(viewModel: viewModel)
         mediaKeys.update(enabled: viewModel.preferences.handleMediaKeys == true)
         let appearance = viewModel.preferences.appearance ?? .system
         if appliedAppearance != appearance {

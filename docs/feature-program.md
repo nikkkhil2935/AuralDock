@@ -21,7 +21,7 @@ All features are individually scoped and integrated on a cumulative feature-bran
 | 15 | Estimated hearing protection | Source implemented (digital only) | Opt-in sample-peak ceiling, per-app digital activity/RMS and session history, attenuation warning; no SPL/dose estimate without calibration |
 | 16 | Audio sleep timer | Source implemented | Per-app monotonic countdown, configurable fade, session mute hold, cancellation, profile and pause behavior; native verification pending |
 | 17 | Audio delay and lip-sync correction | Source implemented | Per-app positive delay 0–1000 ms, bounded buffer, requested delay reporting, presets and flush on mute/pause; native verification pending |
-| 18 | AirPods battery indicator | Pending | Public supported source or explicitly unavailable; no fake reading |
+| 18 | AirPods battery indicator | Source implemented (best effort) | Connected-device system profiler reporting, separate components, unavailable fields, opt-in warnings and notch; native verification pending |
 | 19 | Automatic meeting detection | Partial | Existing inferred app playback context; rule-based detection and explicit limits pending |
 | 20 | Microphone usage indicator | Partial | Hardware mute and explicit local test only; system-wide detection capability evaluation pending |
 | 21 | Virtual audio devices | Pending | Supported audio driver, signing, install/uninstall and feedback prevention |

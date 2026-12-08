@@ -200,6 +200,8 @@ public struct FrontendPreferences: Codable, Equatable, Sendable {
     // Optional keys preserve previously stored preference files.
     public var smartNotchMediaEnabled: Bool?
     public var smartNotchOnlineArtwork: Bool?
+    public var airPodsBatteryEnabled: Bool?
+    public var airPodsLowBatteryWarnings: Bool?
     public var notchHoverToExpand: Bool = false
     public var notchAutoHideWhenIdle: Bool = false
     public var transientHUDEnabled: Bool = true

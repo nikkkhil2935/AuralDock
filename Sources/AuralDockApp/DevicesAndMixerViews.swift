@@ -14,6 +14,7 @@ struct DevicesTabView: View {
         VStack(spacing: AuralTokens.spacingM) {
             MicrophoneMuteCard(viewModel: viewModel)
             MicrophoneNoiseControls(viewModel: viewModel)
+            AirPodsBatteryCard(viewModel: viewModel)
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)

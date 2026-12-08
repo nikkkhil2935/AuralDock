@@ -59,6 +59,9 @@ struct NotchHostView: View {
                                        output: sampledOutputUID == viewModel.currentOutputEndpoint?.id ? output : nil,
                                        micMuted: sampledInputUID == viewModel.currentInputEndpoint?.id ? micMuted : nil,
                                        onOpenSettings: { onOpenSettings(.notch) })
+                        if viewModel.preferences.airPodsBatteryEnabled == true, let device = viewModel.activeAirPodsBattery {
+                            AirPodsBatteryRow(device: device).padding(.horizontal, 14).padding(.vertical, 4)
+                        }
                         Spacer(minLength: 0)
                     }
                 }
@@ -169,6 +172,13 @@ struct NotchHostView: View {
                 .accessibilityLabel("Pause playback")
             }
 
+            if let battery = viewModel.activeAirPodsBattery?.lowestEarbudPercent {
+                Label("\(battery)%", systemImage: "battery.50percent")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(battery <= 20 ? Color.orange : Color.secondary)
+                    .accessibilityLabel("Lowest reported headphone battery \(battery) percent")
+                    .help("Lowest reported headphone battery; not charging case")
+            }
             if viewModel.snapshot.mode == .bypassed {
                 Button("Exit Bypass") {
                     viewModel.exitBypass()

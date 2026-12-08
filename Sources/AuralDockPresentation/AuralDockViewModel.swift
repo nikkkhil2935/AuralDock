@@ -86,6 +86,36 @@ public final class AuralDockViewModel {
     public private(set) var micTestCheckedAt: Date?
     public private(set) var toneTestCheckedAt: Date?
 
+    public private(set) var airPodsBatteryReport: AirPodsBatteryReport?
+    public private(set) var airPodsBatteryRefreshing = false
+    public var onAirPodsBatteryRefresh: (() -> Void)?
+    private var batteryWarningState = AirPodsWarningState()
+
+    public func setAirPodsBatteryRefreshing(_ refreshing: Bool) {
+        airPodsBatteryRefreshing = refreshing
+    }
+
+    public func publishAirPodsBattery(_ report: AirPodsBatteryReport?) {
+        guard preferences.airPodsBatteryEnabled == true, let report else {
+            airPodsBatteryReport = nil
+            batteryWarningState = AirPodsWarningState()
+            return
+        }
+        airPodsBatteryReport = report
+        if preferences.airPodsLowBatteryWarnings == true {
+            let warnings = batteryWarningState.evaluate(report.devices)
+            if let warning = warnings.first {
+                showToast(title: "Headphone battery low", detail: "\(warning.name) · \(warning.percent)% (reported by macOS)")
+            }
+        } else { batteryWarningState = AirPodsWarningState() }
+    }
+
+    public var activeAirPodsBattery: AirPodsBatteryDevice? {
+        guard preferences.airPodsBatteryEnabled == true, let output = currentOutputEndpoint,
+              output.transport == .bluetooth else { return nil }
+        return airPodsBatteryReport?.uniqueDevice(named: output.name)
+    }
+
     public private(set) var lastError: String?
     public private(set) var toast: ToastFeedback?
     public private(set) var transientHUD: TransientHUDMessage?
