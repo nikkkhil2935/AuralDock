@@ -89,6 +89,7 @@ public struct MixerRequest: Equatable, Sendable {
     public let equalizer: Equalizer
     public var voiceClarity: VoiceClarity = .off
     public var normalization: VolumeNormalization = .off
+    public var spatial: SpatialSimulation = .off
 }
 
 public enum MixerHealth: String, Sendable {

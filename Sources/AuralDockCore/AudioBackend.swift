@@ -754,7 +754,7 @@ public final class AudioBackend {
                 try mixer.apply(MixerRequest(bundleID: bundle, processes: matching, outputUID: uid,
                                              additionalOutputUIDs: extraOutputs, gain: gain,
                                              equalizer: equalizer, voiceClarity: mix.voiceClarity ?? .off,
-                                             normalization: mix.normalization ?? .off))
+                                             normalization: mix.normalization ?? .off, spatial: mix.spatial ?? .off))
                 if mixer.health(bundle) == .failed { throw BackendError.verificationFailed }
                 managedOutputs[bundle] = destinations
             } catch {

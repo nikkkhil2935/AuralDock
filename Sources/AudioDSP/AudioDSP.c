@@ -26,6 +26,11 @@ struct ADDSP {
     // Packed mode and strength are published atomically by the control thread.
     _Atomic(uint32_t) voiceTarget;
     _Atomic(uint32_t) normalizationTarget;
+    _Atomic(uint32_t) spatialTarget;
+    float spatialWidth, spatialCrossfeed, spatialAmbience;
+    float spatialLow, spatialAlpha, spatialSmooth;
+    float spatialDelay[4096];
+    unsigned spatialIndex, spatialDelayFrames;
     float normEnergy, normGain, normBlend;
     float normMeterAttack, normMeterRelease, normGainAttack, normGainRelease;
     float voiceLow[2], voiceHigh[2];
@@ -51,6 +56,11 @@ ADDSP *ad_dsp_create(double sampleRate) {
     atomic_init(&dsp->targetGain, 0);
     atomic_init(&dsp->voiceTarget, 0);
     atomic_init(&dsp->normalizationTarget, 0);
+    atomic_init(&dsp->spatialTarget, 0);
+    dsp->spatialWidth = 1;
+    dsp->spatialAlpha = (float)(1 - exp(-2 * pi * 700 / sampleRate));
+    dsp->spatialSmooth = (float)(1 - exp(-1 / (sampleRate * 0.025)));
+    dsp->spatialDelayFrames = (unsigned)lround(sampleRate * 0.012);
     dsp->normGain = 1;
     dsp->normMeterAttack = (float)(1 - exp(-1 / (sampleRate * 0.075)));
     dsp->normMeterRelease = (float)(1 - exp(-1 / (sampleRate * 0.6)));
@@ -68,7 +78,7 @@ ADDSP *ad_dsp_create(double sampleRate) {
         atomic_init(&dsp->parameters[i], value);
         dsp->current.values[i] = value;
     }
-    if (!atomic_is_lock_free(&dsp->parameters[0]) || !atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version) || !atomic_is_lock_free(&dsp->voiceTarget) || !atomic_is_lock_free(&dsp->normalizationTarget)) {
+    if (!atomic_is_lock_free(&dsp->parameters[0]) || !atomic_is_lock_free(&dsp->targetGain) || !atomic_is_lock_free(&dsp->version) || !atomic_is_lock_free(&dsp->voiceTarget) || !atomic_is_lock_free(&dsp->normalizationTarget) || !atomic_is_lock_free(&dsp->spatialTarget)) {
         free(dsp);
         return NULL;
     }
@@ -287,6 +297,51 @@ static void normalize_frame(ADDSP *dsp, float x[2], bool enabled, float target) 
     x[1] *= gain;
 }
 
+bool ad_dsp_set_spatial(ADDSP *dsp, bool enabled, float width, float crossfeed, float ambience) {
+    if (!dsp || !isfinite(width) || width < 0.5f || width > 1.8f ||
+        !isfinite(crossfeed) || crossfeed < 0 || crossfeed > 1 ||
+        !isfinite(ambience) || ambience < 0 || ambience > 1) return false;
+    uint32_t w = (uint32_t)lroundf((width - 0.5f) / 1.3f * 1000);
+    uint32_t c = (uint32_t)lroundf(crossfeed * 1000);
+    uint32_t a = (uint32_t)lroundf(ambience * 1000);
+    atomic_store_explicit(&dsp->spatialTarget, enabled ? (1u << 30) | (w << 20) | (c << 10) | a : 0,
+                          memory_order_relaxed);
+    return true;
+}
+
+// Frequency-dependent crossfeed and short, side-only ambience. The mid signal
+// remains unchanged so summing the result to mono preserves the original center.
+// No feedback, no HRTF claims, no callback allocation or external audio capture.
+static void spatial_frame(ADDSP *dsp, float x[2], float width, float crossfeed, float ambience) {
+    float alpha = dsp->spatialSmooth;
+    dsp->spatialWidth += (width - dsp->spatialWidth) * alpha;
+    dsp->spatialCrossfeed += (crossfeed - dsp->spatialCrossfeed) * alpha;
+    dsp->spatialAmbience += (ambience - dsp->spatialAmbience) * alpha;
+    if (fabsf(dsp->spatialWidth - width) < 0.00001f) dsp->spatialWidth = width;
+    if (fabsf(dsp->spatialCrossfeed - crossfeed) < 0.00001f) dsp->spatialCrossfeed = crossfeed;
+    if (fabsf(dsp->spatialAmbience - ambience) < 0.00001f) dsp->spatialAmbience = ambience;
+
+    float mid = x[0] * 0.5f + x[1] * 0.5f;
+    float side = x[0] * 0.5f - x[1] * 0.5f;
+    // Warm the history even when bypassed so enabling never plays stale audio.
+    // Bound internal state independently of preceding EQ boosts.
+    float bounded = fminf(8, fmaxf(-8, side));
+    dsp->spatialLow += (bounded - dsp->spatialLow) * dsp->spatialAlpha;
+    float highSide = bounded - dsp->spatialLow;
+    unsigned read = (dsp->spatialIndex + 4096 - dsp->spatialDelayFrames) % 4096;
+    float delayed = dsp->spatialDelay[read];
+    dsp->spatialDelay[dsp->spatialIndex] = highSide;
+    dsp->spatialIndex = (dsp->spatialIndex + 1) % 4096;
+    if (dsp->spatialWidth == 1 && dsp->spatialCrossfeed == 0 && dsp->spatialAmbience == 0) return;
+    // Crossfeed affects low frequencies more than treble; ambience is a
+    // bounded feed-forward mix of the original and delayed high-frequency side.
+    float shaped = side - 0.6f * dsp->spatialCrossfeed * dsp->spatialLow;
+    shaped += 0.30f * dsp->spatialAmbience * (delayed - highSide);
+    shaped *= dsp->spatialWidth;
+    x[0] = mid + shaped;
+    x[1] = mid - shaped;
+}
+
 void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames) {
     read_parameters(dsp);
     uint32_t voice = atomic_load_explicit(&dsp->voiceTarget, memory_order_relaxed);
@@ -295,6 +350,13 @@ void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames)
     uint32_t norm = atomic_load_explicit(&dsp->normalizationTarget, memory_order_relaxed);
     bool normEnabled = (norm & 0x80000000u) != 0;
     float normTarget = powf(10, ((float)(norm & 0xffff) / 100 - 30) / 20);
+    uint32_t spatial = atomic_load_explicit(&dsp->spatialTarget, memory_order_relaxed);
+    bool spatialEnabled = (spatial & (1u << 30)) != 0;
+    float width = spatialEnabled ? 0.5f + 1.3f * (float)((spatial >> 20) & 1023u) / 1000 : 1;
+    // Preserve an exact neutral setting despite the packed width quantization.
+    if (fabsf(width - 1) < 0.0007f) width = 1;
+    float crossfeed = spatialEnabled ? (float)((spatial >> 10) & 1023u) / 1000 : 0;
+    float ambience = spatialEnabled ? (float)(spatial & 1023u) / 1000 : 0;
     float target = atomic_load_explicit(&dsp->targetGain, memory_order_relaxed);
     if (dsp->gainDestination != target) {
         dsp->gainDestination = target;
@@ -321,6 +383,11 @@ void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames)
                 processed += (filter(&dsp->next, sample, channel) - processed) * transition;
             }
             stereo[channel] = isfinite(processed) ? processed : 0;
+        }
+        spatial_frame(dsp, stereo, width, crossfeed, ambience);
+        // A corrupt upstream signal must not poison dynamics or the limiter.
+        for (size_t channel = 0; channel < 2; ++channel) {
+            stereo[channel] = isfinite(stereo[channel]) ? fminf(64, fmaxf(-64, stereo[channel])) : 0;
         }
         if (normEnabled || dsp->normBlend != 0) normalize_frame(dsp, stereo, normEnabled, normTarget);
         stereo[0] *= dsp->gain;

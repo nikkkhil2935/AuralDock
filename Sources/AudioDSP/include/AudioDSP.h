@@ -24,6 +24,8 @@ bool ad_dsp_set_filters(ADDSP *dsp, const ADEQFilter *filters, size_t count, dou
 bool ad_dsp_set_voice_clarity(ADDSP *dsp, uint32_t mode, float strength);
 // Opt-in RMS-based loudness leveling; target is dBFS, not LUFS.
 bool ad_dsp_set_normalization(ADDSP *dsp, bool enabled, float targetDBFS);
+// Stereo simulation: width 0.5...1.8, crossfeed and ambience 0...1.
+bool ad_dsp_set_spatial(ADDSP *dsp, bool enabled, float width, float crossfeed, float ambience);
 void ad_dsp_render(ADDSP *dsp, const float *input, float *output, size_t frames);
 
 // Single producer (audio callback), single consumer (control thread).

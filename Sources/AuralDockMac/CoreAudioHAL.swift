@@ -506,6 +506,11 @@ final class AudioIO {
         guard request.normalization.isValid,
               ad_dsp_set_normalization(dsp, request.normalization.enabled,
                                        Float(request.normalization.targetDBFS)) else { throw BackendError.invalidSettings }
+        guard request.spatial.isValid,
+              ad_dsp_set_spatial(dsp, request.spatial.enabled, Float(request.spatial.width),
+                                 Float(request.spatial.crossfeed), Float(request.spatial.ambience)) else {
+            throw BackendError.invalidSettings
+        }
         ad_dsp_set_boosted_gain(dsp, Float(request.gain))
     }
 
