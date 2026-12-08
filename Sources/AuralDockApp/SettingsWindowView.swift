@@ -410,6 +410,7 @@ struct SettingsWindowView: View {
 
     private var effectsSection: some View {
         VStack(alignment: .leading, spacing: AuralTokens.spacingL) {
+            VoiceClaritySettings(viewModel: viewModel)
             if !viewModel.outputDevices.isEmpty {
                 Picker("Output Device", selection: $selectedEQOutputUID) {
                     ForEach(viewModel.outputDevices) { device in

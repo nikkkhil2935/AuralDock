@@ -246,6 +246,30 @@ struct AudioBackendTests {
         #expect(hardware.routes.output == "bt")
     }
 
+    @Test func voiceClarityOnlyReachesArmedMixer() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store, mixer: mixer)
+        let bundle = "example.player"
+        let clarity = VoiceClarity(mode: .dialogue, strength: 0.8)
+        var settings = store.settings
+        settings.profiles[0].appMixes[bundle] = AppMix(gain: 0.6, voiceClarity: clarity)
+        try backend.updateSettings(settings)
+        backend.refresh()
+        #expect(mixer.requests[bundle] == nil)
+        try backend.enableMixing(for: bundle)
+        backend.refresh()
+        #expect(mixer.requests[bundle]?.voiceClarity == clarity)
+        #expect(mixer.requests[bundle]?.gain == 0.6)
+        settings.profiles[0].appMixes[bundle]?.muted = true
+        settings.profiles[0].appMixes[bundle]?.voiceClarity = VoiceClarity.off
+        try backend.updateSettings(settings)
+        backend.refresh()
+        #expect(mixer.requests[bundle]?.voiceClarity == VoiceClarity.off)
+        #expect(mixer.requests[bundle]?.gain == 0)
+    }
+
     @Test func meetingMixDoesNotOverwriteChangedUserGain() throws {
         let hardware = TestHAL()
         let mixer = TestMixer()
