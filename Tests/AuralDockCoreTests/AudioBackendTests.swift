@@ -12,6 +12,8 @@ private final class TestHAL: AudioHardware {
     ]
     var routes = Routes(input: "usb-mic-private", output: "bt")
     var writes: [RouteChange] = []
+    var exclusiveOwners: [String: Int32] = [:]
+    func exclusiveOwnerPID(_ uid: String, direction: Direction) -> Int32? { exclusiveOwners[uid] }
     var failOutput = false
     var failInput = false
     var unknown = false
@@ -364,6 +366,29 @@ struct AudioBackendTests {
         #expect(backend.refresh().meetingDetection.phase == .off)
         #expect(!backend.meetingMode)
         #expect(mixer.requests.isEmpty)
+    }
+
+    @Test func conflictScanIsReadOnlyAndIncludesArmedDestinations() throws {
+        let hardware = TestHAL()
+        let mixer = TestMixer()
+        let store = try LocalStore()
+        let backend = AudioBackend(hardware: hardware, store: store, mixer: mixer)
+        let bundle = "example.player"
+        var settings = store.settings
+        settings.profiles[0].appMixes[bundle] = AppMix(outputUID: "speaker")
+        try backend.updateSettings(settings)
+        try backend.enableMixing(for: bundle)
+        hardware.exclusiveOwners = ["usb-mic-private": -1, "bt": -1, "speaker": 123]
+        let before = store.settings
+        let report = backend.scanAudioConflicts(runningApps: [.init(pid:123,bundleID:"com.bitgapp.eqmac",name:"eqMac")], selfPID: 999)
+        #expect(report.targetCount == 3)
+        #expect(report.checkedCount == 3)
+        #expect(report.unknownOwnershipCount == 0)
+        #expect(report.findings.contains { $0.kind == .exclusiveAccess })
+        #expect(report.findings.contains { $0.kind == .utilityRunning })
+        #expect(hardware.writes.isEmpty)
+        #expect(mixer.requests.isEmpty)
+        #expect(store.settings == before)
     }
 
     @Test func engineHealthRetainedOnFailedReleaseAndClearedOnRearm() throws {

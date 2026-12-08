@@ -544,8 +544,11 @@ public final class AudioBackend {
     public func scanAudioConflicts(runningApps: [ConflictProcess], selfPID: Int32) -> AudioConflictReport {
         let inventory = try? hardware.inventory()
         let processes = try? hardware.processes()
+        let microphone = hardware.microphoneNoiseStatus
         let targets = AudioConflictDetector.targets(inventory: inventory, profile: profile,
-            armed: armedApps, managed: managedOutputs)
+            armed: armedApps, managed: managedOutputs,
+            microphoneSource: microphone?.capturesAudio == true ? microphone?.sourceUID : nil,
+            microphoneDestination: microphone?.capturesAudio == true ? microphone?.destinationUID : nil)
         let observations = targets.prefix(32).map { target in
             ConflictDeviceObservation(target: target,
                 ownerPID: hardware.exclusiveOwnerPID(target.uid, direction: target.direction))

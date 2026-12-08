@@ -45,6 +45,7 @@ public struct AudioConflictReport: Equatable, Sendable {
     public let sampledAt: Date
     public let inventoryAvailable, processInventoryAvailable: Bool
     public let targetCount, checkedCount, unknownOwnershipCount: Int
+    public let virtualDeviceNames: [String]
     public let findings: [AudioConflictFinding]
 }
 
@@ -61,7 +62,8 @@ public enum AudioConflictDetector {
     ]
 
     public static func targets(inventory: Inventory?, profile: Profile, armed: Set<String>,
-                               managed: [String: [String]]) -> [ConflictTarget] {
+                               managed: [String: [String]], microphoneSource: String? = nil,
+                               microphoneDestination: String? = nil) -> [ConflictTarget] {
         guard let inventory else { return [] }
         var result: [ConflictTarget] = []
         var seen = Set<ConflictTarget>()
@@ -72,6 +74,8 @@ public enum AudioConflictDetector {
         }
         add(inventory.routes.input, .input)
         add(inventory.routes.output, .output)
+        add(microphoneSource, .input)
+        add(microphoneDestination, .output)
         for bundle in armed.sorted() {
             let mix = profile.appMixes[bundle]
             add(mix?.outputUID, .output)
@@ -146,6 +150,8 @@ public enum AudioConflictDetector {
         }
         return AudioConflictReport(sampledAt: date, inventoryAvailable: inventory != nil,
             processInventoryAvailable: processes != nil, targetCount: targetCount,
-            checkedCount: seen.count, unknownOwnershipCount: unknown, findings: findings)
+            checkedCount: seen.count, unknownOwnershipCount: unknown,
+            virtualDeviceNames: (inventory?.devices ?? []).filter { $0.isAlive && $0.transport == .virtual }
+                .map(\.name).sorted().prefix(32).map { $0 }, findings: findings)
     }
 }

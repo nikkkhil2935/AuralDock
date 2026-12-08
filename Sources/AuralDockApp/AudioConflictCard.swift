@@ -17,7 +17,7 @@ struct AudioConflictCard: View {
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button("Scan for conflicts") { scan() }.buttonStyle(.borderedProminent)
-                    Toggle("Rescan while this page is open", isOn: $autoScan).font(.caption)
+                    Toggle("Rescan while this card is displayed", isOn: $autoScan).font(.caption)
                 }
                 if let report {
                     Text("Last scan: \(report.sampledAt, style: .time) · \(report.checkedCount)/\(report.targetCount) route checks")
@@ -26,6 +26,10 @@ struct AudioConflictCard: View {
                         report.unknownOwnershipCount > 0 || report.checkedCount < report.targetCount {
                         Text("Coverage incomplete. \(report.unknownOwnershipCount) route ownership readings unavailable; some devices or processes may be missing.")
                             .font(.caption2).foregroundStyle(.orange)
+                    }
+                    if !report.virtualDeviceNames.isEmpty {
+                        Text("Virtual devices observed (up to 32): " + report.virtualDeviceNames.joined(separator: ", "))
+                            .font(.caption2).foregroundStyle(.secondary)
                     }
                     if report.findings.isEmpty {
                         Text("No findings in this scan. This does not establish that all utilities are compatible.")
