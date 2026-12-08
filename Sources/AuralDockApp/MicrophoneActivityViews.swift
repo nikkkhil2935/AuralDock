@@ -5,6 +5,7 @@ import AuralDockPresentation
 @MainActor
 struct MicrophoneActivitySummary: View {
     @Bindable var viewModel: AuralDockViewModel
+    var compact = false
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if viewModel.localMicrophoneActive {
@@ -16,11 +17,11 @@ struct MicrophoneActivitySummary: View {
                 if !report.active.isEmpty {
                     Label("Observed audio input · \(report.active.count)", systemImage: "mic.fill")
                         .font(.caption.weight(.semibold)).foregroundStyle(.orange)
-                    ForEach(report.active.prefix(6)) { item in
+                    ForEach(compact ? Array(report.active.prefix(6)) : report.active) { item in
                         Text(item.bundleID.map { AudioAppCatalog.displayName(for: $0) } ?? "Unknown process (PID \(item.pids.first ?? 0))")
                             .font(.caption).lineLimit(1)
                     }
-                    if report.active.count > 6 { Text("And \(report.active.count - 6) more").font(.caption2) }
+                    if compact && report.active.count > 6 { Text("And \(report.active.count - 6) more · see Devices").font(.caption2) }
                 } else {
                     Text(report.coverage == .observed ? "No active input streams observed" : "Input activity unavailable or incomplete")
                         .font(.caption).foregroundStyle(.secondary)
@@ -31,6 +32,10 @@ struct MicrophoneActivitySummary: View {
             }
             Button("Mute supported microphones") { viewModel.muteAllConnectedMicrophones() }
                 .buttonStyle(.bordered).controlSize(.small)
+            if let report = viewModel.microphoneMuteReport {
+                Text("Last mute attempt: \(report.muted.count) verified, \(report.unsupported.count) unsupported, \(report.failed.count) failed.")
+                    .font(.caption2).foregroundStyle(report.allVerified ? Color.secondary : Color.orange)
+            }
             Text("Mute depends on device support. Input activity is not proof of recording.")
                 .font(.caption2).foregroundStyle(.secondary)
         }

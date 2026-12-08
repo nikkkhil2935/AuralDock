@@ -62,7 +62,7 @@ struct NotchHostView: View {
                                                micMuted: sampledInputUID == viewModel.currentInputEndpoint?.id ? micMuted : nil,
                                                onOpenSettings: { onOpenSettings(.notch) })
                                 if viewModel.showMicrophoneActivity {
-                                    MicrophoneActivitySummary(viewModel: viewModel).padding(.horizontal, 14).padding(.vertical, 4)
+                                    MicrophoneActivitySummary(viewModel: viewModel, compact: true).padding(.horizontal, 14).padding(.vertical, 4)
                                 }
                                 if viewModel.preferences.airPodsBatteryEnabled == true, let device = viewModel.activeAirPodsBattery {
                                     AirPodsBatteryRow(device: device).padding(.horizontal, 14).padding(.vertical, 4)

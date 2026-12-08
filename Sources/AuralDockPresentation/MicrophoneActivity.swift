@@ -33,7 +33,7 @@ public struct MicrophoneActivityReport: Equatable, Sendable {
             if group.contains(where: { $0.isRunningInput == nil }) { missing = true; unknown.insert(key) }
             if !running.isEmpty {
                 activeItems.append(MicrophoneActivityItem(id: key,
-                    bundleID: running.first?.bundleID.flatMap { $0.isEmpty ? nil : $0 },
+                    bundleID: running.first.flatMap { $0.bundleID }.flatMap { $0.isEmpty ? nil : $0 },
                     pids: Array(Set(running.map(\.pid))).sorted()))
             }
         }
