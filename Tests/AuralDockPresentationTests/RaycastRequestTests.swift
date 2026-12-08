@@ -44,6 +44,29 @@ struct RaycastRequestTests {
             "auraldock://raycast/v1?op=refresh#fragment"
         ] { #expect(RaycastRequest.parse(URL(string: value)!) == nil) }
     }
+    @Test func mcpHostRequiresExplicitTransportSelection() {
+        let mcp = URL(string: "auraldock://mcp/v1?op=gain&bundle=player&profile=work&percent=1")!
+        let raycast = URL(string: "auraldock://raycast/v1?op=refresh")!
+        #expect(RaycastRequest.parse(mcp) == nil)
+        #expect(RaycastRequest.parse(mcp, host: "mcp") == .gain(bundle: "player", profile: "work", percent: 1))
+        #expect(RaycastRequest.parse(raycast, host: "mcp") == nil)
+        #expect(RaycastRequest.parse(mcp, host: "other") == nil)
+        #expect(RaycastRequest.parse(URL(string: "auraldock://mcp/v1?op=unmute-microphones")!, host: "mcp") == nil)
+        #expect(RaycastRequest.parse(URL(string: "auraldock://mcp/v1?op=refresh&op=meeting")!, host: "mcp") == nil)
+    }
+
+    @Test func mcpSnapshotFieldsAreOptionalForRaycastCompatibility() throws {
+        let mcp = RaycastSnapshot(updatedAt: 123, profileID: "work", meeting: true, bypassed: false,
+            apps: [.init(bundle: "app", name: "Player", percent: 1, muted: false, armed: true, health: "rendering")],
+            devices: [], profiles: [], allowChanges: false, mixerAvailable: true, inventoryAvailable: false)
+        let data = try JSONEncoder().encode(mcp)
+        #expect(try JSONDecoder().decode(RaycastSnapshot.self, from: data) == mcp)
+        let legacy = Data(#"{"version":1,"updatedAt":123,"profileID":"work","meeting":false,"bypassed":false,"apps":[],"devices":[],"profiles":[]}"#.utf8)
+        let old = try JSONDecoder().decode(RaycastSnapshot.self, from: legacy)
+        #expect(old.allowChanges == nil)
+        #expect(old.mixerAvailable == nil)
+    }
+
     @Test func snapshotRoundTrip() throws {
         let state = RaycastSnapshot(updatedAt: 123, profileID: "work", meeting: true, bypassed: false,
             apps: [.init(bundle: "app", name: "Player", percent: 1, muted: false, armed: true)],

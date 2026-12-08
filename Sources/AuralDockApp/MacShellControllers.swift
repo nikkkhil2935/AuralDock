@@ -134,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let viewModel else { return }
+        guard let viewModel, !isShuttingDown else { return }
         for url in urls {
             if url.host?.lowercased() == "mcp" {
                 mcpBridge.handle(url, model: viewModel)
@@ -172,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func syncPresentedSurfaces() {
-        guard let viewModel else { return }
+        guard let viewModel, !isShuttingDown else { return }
         batteryMonitor.update(viewModel: viewModel)
         raycastBridge.publish(viewModel)
         mcpBridge.publish(viewModel)
