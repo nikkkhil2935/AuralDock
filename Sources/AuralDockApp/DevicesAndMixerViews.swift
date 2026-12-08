@@ -315,6 +315,11 @@ struct DevicesTabView: View {
                                     in: 0...1
                                 )
                                 .controlSize(.small)
+                                .modifier(ScrollAdjustment(enabled: true) { delta in
+                                    let current = controls.balance ?? 0.5
+                                    let step = (viewModel.preferences.volumeStep ?? .normal).amount * delta
+                                    viewModel.setOutputBalance(current + step, on: device.id)
+                                })
                                 Text(controls.balance.map { String(format: "%.2f", $0) } ?? "—")
                                     .font(.system(size: 11))
                                     .monospacedDigit()
@@ -647,6 +652,10 @@ struct MixerTabView: View {
                             in: 0...1
                         )
                         .controlSize(.small)
+                        .modifier(ScrollAdjustment(enabled: true) { delta in
+                            let step = (viewModel.preferences.volumeStep ?? .normal).amount * delta
+                            viewModel.setManagedGainCeiling(viewModel.snapshot.profile.managedGainCeiling + step)
+                        })
                         Text("\(Int((viewModel.snapshot.profile.managedGainCeiling * 100).rounded()))%")
                             .font(.system(size: 11))
                             .monospacedDigit()
@@ -889,6 +898,12 @@ struct MixerTabView: View {
                                 in: 0...1
                             )
                             .controlSize(.mini)
+                            .modifier(ScrollAdjustment(enabled: true) { delta in
+                                let current = row.meetingLevel ?? 1.0
+                                let step = (viewModel.preferences.volumeStep ?? .normal).amount * delta
+                                let next = min(1, max(0, current + step))
+                                viewModel.setMeetingLevel(next >= 0.99 ? nil : next, for: bundleID)
+                            })
                             Text(row.meetingLevel.map { "\(Int(($0 * 100).rounded()))%" } ?? "Off")
                                 .font(.system(size: 10))
                                 .monospacedDigit()

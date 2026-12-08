@@ -13,6 +13,8 @@ public protocol AudioHardware: AnyObject {
     func inspectDevice(_ uid: String, direction: Direction) throws -> DeviceInspection
     func setSampleRate(_ rate: Double, on uid: String, direction: Direction) throws -> DeviceInspection
     func setInputGain(_ gain: Double, on uid: String) throws -> DeviceInspection
+    func alertVolume() -> Double?
+    func setAlertVolume(_ value: Double) throws -> Double
     /// Returns a hardware mute observation when the endpoint exposes one.
     func inputIsMuted(_ uid: String) -> Bool?
     var microphonePermission: MicrophonePermission { get }
@@ -38,6 +40,8 @@ public extension AudioHardware {
         throw BackendError.unsupported
     }
     func setInputGain(_ gain: Double, on uid: String) throws -> DeviceInspection { throw BackendError.unsupported }
+    func alertVolume() -> Double? { nil }
+    func setAlertVolume(_ value: Double) throws -> Double { throw BackendError.unsupported }
     func inputIsMuted(_ uid: String) -> Bool? { nil }
     func testMicrophone(_ uid: String) async throws -> Double { throw BackendError.unsupported }
     func playTestTone(_ uid: String) async throws { throw BackendError.unsupported }

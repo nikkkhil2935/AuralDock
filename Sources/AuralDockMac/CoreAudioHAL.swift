@@ -281,6 +281,44 @@ final class CoreAudioHAL: AudioHardware {
         return after
     }
 
+    func alertVolume() -> Double? {
+        if let value = CFPreferencesCopyValue(
+            "com.apple.sound.beep.volume" as CFString,
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesCurrentHost
+        ) as? NSNumber {
+            return min(1, max(0, value.doubleValue))
+        }
+        guard let systemOutput = try? HAL.read(
+            HAL.system,
+            HAL.address(kAudioHardwarePropertyDefaultSystemOutputDevice),
+            initial: AudioObjectID(0)
+        ), systemOutput != 0 else { return nil }
+        return try? Double(HAL.read(systemOutput, volume, initial: Float32(0)))
+    }
+
+    func setAlertVolume(_ value: Double) throws -> Double {
+        let clamped = min(1, max(0, value))
+        CFPreferencesSetValue(
+            "com.apple.sound.beep.volume" as CFString,
+            NSNumber(value: Float(clamped)),
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesCurrentHost
+        )
+        CFPreferencesSynchronize(
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesCurrentHost
+        )
+        DistributedNotificationCenter.default().post(
+            name: Notification.Name("com.apple.sound.beep.volumeChanged"),
+            object: nil
+        )
+        return alertVolume() ?? clamped
+    }
+
     private func writeControl<T: BitwiseCopyable>(_ value: T, at address: AudioObjectPropertyAddress,
                                                  id: AudioObjectID) throws {
         guard HAL.writable(id, address) else { throw BackendError.unsupported }

@@ -74,6 +74,7 @@ public final class AuralDockViewModel {
     public private(set) var outputControls: OutputControls?
     public private(set) var outputControlsError: String?
     public var selectedControlOutputUID: String?
+    public private(set) var alertVolume: Double?
 
     public private(set) var activePreview: ProfilePreview?
     public private(set) var previewExpiresAt: Date?
@@ -113,6 +114,7 @@ public final class AuralDockViewModel {
         self.isOnboardingPresented = runtime.backend.store.settings.onboardingCompletedAt == nil &&
             !preferencesStore.preferences.onboardingDismissed
         reloadOutputControls()
+        alertVolume = runtime.backend.alertVolume()
     }
 
     public var backend: AudioBackend { runtime.backend }
@@ -301,6 +303,7 @@ public final class AuralDockViewModel {
             previewExpiresAt = nil
         }
         reloadOutputControls()
+        alertVolume = backend.alertVolume()
     }
 
     // MARK: - Device Selection & Hardware Controls
@@ -345,6 +348,7 @@ public final class AuralDockViewModel {
     public func selectControlOutput(_ uid: String) {
         selectedControlOutputUID = uid
         reloadOutputControls()
+        alertVolume = backend.alertVolume()
     }
 
     @discardableResult
@@ -388,6 +392,19 @@ public final class AuralDockViewModel {
             outputControls = verified
             outputControlsError = nil
         }
+    }
+
+    public func setAlertVolume(_ value: Double) {
+        runAction {
+            let clamped = min(1, max(0, value))
+            alertVolume = try backend.setAlertVolume(clamped)
+        }
+    }
+
+    public func adjustAlertVolume(_ steps: Double) {
+        let base = alertVolume ?? 0.5
+        let step = (preferences.volumeStep ?? .normal).amount * steps
+        setAlertVolume(base + step)
     }
 
     @discardableResult

@@ -370,6 +370,16 @@ public final class AudioBackend {
         return try hardware.setOutputMute(muted, on: uid)
     }
 
+    public func alertVolume() -> Double? {
+        hardware.alertVolume()
+    }
+
+    @discardableResult
+    public func setAlertVolume(_ value: Double) throws -> Double {
+        guard (0...1).contains(value) else { throw BackendError.invalidSettings }
+        return try hardware.setAlertVolume(value)
+    }
+
     public func enableMixing(for bundleID: String) throws {
         guard mixer != nil, mode != .bypassed else { throw BackendError.mixerDisabled }
         guard !bundleID.isEmpty else { throw BackendError.processUnavailable }

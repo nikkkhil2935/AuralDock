@@ -437,6 +437,9 @@ struct OverviewTabView: View {
                             in: 0...1
                         )
                         .controlSize(.small)
+                        .modifier(ScrollAdjustment(enabled: true) { delta in
+                            viewModel.adjustOutputVolume(delta, on: output.id)
+                        })
                         .accessibilityLabel("Master output volume")
                     }
                 }

@@ -171,4 +171,19 @@ struct AuralDockPresentationTests {
         model.handleDeepLink(bypass)
         #expect(model.snapshot.mode == .bypassed)
     }
+
+    @Test func alertVolumeUpdateClampsAndPersists() {
+        let hardware = FixtureAudioHardware()
+        let driver = FixtureRuntimeDriver(hardware: hardware)
+        let model = AuralDockViewModel(runtime: driver, preferencesStore: PreferencesStore())
+
+        #expect(model.alertVolume == 0.75)
+        model.setAlertVolume(0.4)
+        #expect(model.alertVolume == 0.4)
+        #expect(hardware.simulatedAlertVolume == 0.4)
+        model.adjustAlertVolume(2)
+        #expect(model.alertVolume == 0.525)
+        model.setAlertVolume(1.5)
+        #expect(model.alertVolume == 1.0)
+    }
 }

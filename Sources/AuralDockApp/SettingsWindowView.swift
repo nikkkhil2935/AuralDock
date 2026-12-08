@@ -276,6 +276,34 @@ struct SettingsWindowView: View {
                     .controlSize(.small)
                 }
             }
+
+            AuralSurfaceCard {
+                VStack(alignment: .leading, spacing: AuralTokens.spacingS) {
+                    Text("System Alert Volume")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("Adjust macOS notification and sound effects volume independently of main output.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Slider(
+                            value: Binding(
+                                get: { viewModel.alertVolume ?? 0.75 },
+                                set: { viewModel.setAlertVolume($0) }
+                            ),
+                            in: 0...1
+                        )
+                        .controlSize(.small)
+                        .modifier(ScrollAdjustment(enabled: true) { delta in
+                            viewModel.adjustAlertVolume(delta)
+                        })
+                        .accessibilityLabel("macOS alert volume")
+                        Text("\(Int(((viewModel.alertVolume ?? 0.75) * 100).rounded()))%")
+                            .font(.system(size: 11))
+                            .monospacedDigit()
+                            .frame(width: 38, alignment: .trailing)
+                    }
+                }
+            }
         }
     }
 
@@ -612,8 +640,8 @@ struct SettingsWindowView: View {
                         .font(.system(size: 12))
                     if viewModel.mixerAvailable {
                         Text("• Audio Capture permission applies when you enable mixing for an app.")
+                            .font(.system(size: 12))
                     }
-                        .font(.system(size: 12))
 
                     HStack {
                         Button("Microphone Privacy") { SystemSettingsOpener.openMicrophonePrivacy() }
