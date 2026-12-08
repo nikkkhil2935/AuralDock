@@ -12,6 +12,7 @@ public final class AudioUsageSession {
     private var retention = 30
     private var accumulator = AudioUsageAccumulator()
     private var dirty = false
+    private var deletionPending = false
     private var lastSave = ContinuousClock.now
     private static let maxBytes = 4_194_304
 
@@ -27,20 +28,27 @@ public final class AudioUsageSession {
             dirty = false
             error = nil
             do {
-                if requested { try load() } else { try erase() }
-            } catch { self.error = "Usage history could not be \(requested ? "loaded" : "deleted"). Reset history to retry." }
+                if requested {
+                    if deletionPending { try erase(); deletionPending = false }
+                    else { try load() }
+                } else {
+                    deletionPending = true
+                    try erase()
+                    deletionPending = false
+                }
+            } catch { self.error = "Usage history could not be \(deletionPending ? "deleted" : "loaded"). Reset history to retry." }
         }
         guard enabled, error == nil else { return }
-        let before = history
-        history.prune(days: retention, at: date)
-        if history != before { dirty = true; flush() }
+        var pruned = history
+        pruned.prune(days: retention, at: date)
+        if pruned != history { history = pruned; dirty = true; flush() }
     }
 
     public func observe(_ observation: AudioUsageObservation, at date: Date, monotonic: ContinuousClock.Instant) {
         guard enabled, error == nil else { accumulator.disconnect(); return }
-        let before = history
-        accumulator.observe(observation, at: date, monotonic: monotonic, history: &history)
-        dirty = dirty || history != before
+        var next = history
+        accumulator.observe(observation, at: date, monotonic: monotonic, history: &next)
+        if next != history { history = next; dirty = true }
         if lastSave.duration(to: monotonic) >= .seconds(30) { flush() }
     }
 
@@ -50,7 +58,8 @@ public final class AudioUsageSession {
         history = AudioUsageHistory()
         dirty = false
         error = nil
-        do { try erase() }
+        deletionPending = true
+        do { try erase(); deletionPending = false }
         catch { self.error = "Usage history could not be deleted. No new data will be saved until reset succeeds." }
     }
     public func flush() {

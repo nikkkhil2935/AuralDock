@@ -18,7 +18,7 @@ public struct AudioUsageObservation: Equatable, Sendable {
             self.init(apps: [:], available: false); return
         }
         let ids = Set(processes.filter(\.isPlaying).compactMap(\.bundleID))
-            .subtracting(ignored)
+            .subtracting(ignored).filter { AudioUsageHistory.validID($0) }
         let apps = Dictionary(uniqueKeysWithValues: ids.sorted().prefix(128).map {
             ($0, AudioAppCatalog.displayName(for: $0))
         })
